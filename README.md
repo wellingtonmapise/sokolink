@@ -3,8 +3,8 @@
 Low-bandwidth buyer discovery platform for Kenyan smallholder farmers.
 
 The current backend foundation provides `GET /health`, returning HTTP 200 with
-`{"status":"ok"}`. Database storage, buyer matching, business API endpoints, USSD,
-and WhatsApp integration are planned and are not implemented yet.
+`{"status":"ok"}`. Database storage, buyer matching, and business API endpoints are not implemented yet.
+USSD and WhatsApp adapters exist but require shared services for an end-to-end flow.
 
 ## Requirements
 
@@ -83,7 +83,7 @@ tests/
 ```
 
 Future routes and channel adapters will call shared services inside this one Node
-application. The reserved directories contain only `.gitkeep` placeholders.
+application. The channel directories contain prototype adapters; shared services and storage remain pending.
 Keep local `.env` files and SQLite databases out of Git.
 
 ## WhatsApp prototype
@@ -127,3 +127,31 @@ There is no durable exactly-once or outbound delivery guarantee. A failed search
 can be retried with a new message without creating a second listing while the
 session remains alive. Live Meta delivery and shared-backend integration remain
 unverified; simulated results are not evidence of real buyers or farmer testing.
+
+## USSD prototype
+
+`POST /webhooks/ussd` accepts Africa's Talking form-encoded `sessionId`,
+`serviceCode`, `phoneNumber`, and cumulative `text`. The adapter uses injected
+`ussdServices` for the catalog, listing creation, and buyer matching. The default
+services are unavailable until the shared backend is connected. Automated tests
+use synthetic fixtures; they do not establish sandbox connectivity or farmer
+usability. No phone number is included in a listing or intentionally logged.
+
+Completed outcomes and listing IDs are retained in process memory for 15 minutes
+from the last final callback; this prototype retention is not a durable
+exactly-once guarantee and is lost on restart. A failed search can retry without
+creating another listing during that period. Coordinate production retention and
+session behavior with the team. 
+
+For a local synthetic callback demo (this is not the Africa's Talking simulator),
+run `npm run demo:ussd` and in another terminal send:
+
+```bash
+curl -X POST http://127.0.0.1:3001/webhooks/ussd \
+  --data-urlencode 'sessionId=demo-1' --data-urlencode 'serviceCode=*123#' \
+  --data-urlencode 'phoneNumber=+254700000000' --data-urlencode 'text=1*1*50'
+```
+
+Use `text=` for the first screen, `1` for the second, and `1*1` for the
+quantity prompt. Use a new session ID for a different completed attempt. The
+fixtures are isolated to this local demo and are not a shared backend.
