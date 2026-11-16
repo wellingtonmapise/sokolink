@@ -10,7 +10,7 @@
 
 > **How to use this file:** Track work and link its reviewed artifact or issue/PR next to each checkbox. Checked design tasks record approval; they do not imply runtime implementation. [API_CONTRACT.md](API_CONTRACT.md) is the source for API shapes and behavior. Keep this plan current when scope, ownership, or deadlines change.
 
-**Verified repository state:** The Express foundation, configuration, scripts, and automated `GET /health` test exist. All `/api/v1` endpoints, shared business services, seed data, database code, USSD, and WhatsApp remain unimplemented. Persistence technology, including whether to use SQLite, is undecided. The API contract is approved for implementation.
+**Verified repository state:** The Express foundation, shared domain types, canonical catalog, reusable input validation, and their automated tests exist. `GET /health` remains the only HTTP endpoint. Listing creation, buyer matching, price lookup, all `/api/v1` routes, seed data, database code, USSD, and WhatsApp remain unimplemented. Persistence technology, including whether to use SQLite, is undecided. The approved API contract is unchanged; current implementation progress is recorded here.
 
 ---
 
@@ -112,7 +112,7 @@ USSD adapter           WhatsApp adapter                  |
 
 **Rule:** Channel code must not implement its own matching logic or maintain a separate list of buyers. Both channel adapters call the same service. This is what makes a USSD-versus-WhatsApp comparison meaningful.
 
-**Existing stack:** Node.js 24 is the configured target in `.nvmrc` and `package.json`. The foundation uses TypeScript with ES modules/NodeNext resolution, Express, and dotenv. Node's built-in test runner and Supertest cover `/health`; `tsx` supports development and TypeScript tests. Database code and business validation services remain unimplemented, and no database client has been selected.
+**Existing stack:** Node.js 24 is the configured target in `.nvmrc` and `package.json`. The foundation uses TypeScript with ES modules/NodeNext resolution, Express, and dotenv. Node's built-in test runner covers domain validation/catalog behavior; Supertest covers `/health`; `tsx` supports development and TypeScript tests. Domain validation uses built-in JavaScript checks without additional dependencies. Database code and business operations remain unimplemented, and no database client has been selected.
 
 ### Existing repository structure
 
@@ -131,14 +131,21 @@ sokolink/
 ├── src/
 │   ├── index.ts                    # Environment, port validation, listener
 │   ├── app.ts                      # Express app and route registration
+│   ├── domain/
+│   │   ├── types.ts                # Approved shared model definitions
+│   │   ├── catalog.ts              # Canonical catalog and getCatalog()
+│   │   └── validation.ts           # Shared validators and ValidationError
 │   ├── routes/health.ts            # GET /health
 │   ├── db/.gitkeep                 # Placeholder only
 │   ├── services/.gitkeep           # Placeholder only
 │   └── channels/.gitkeep           # Placeholder only
-└── tests/health.test.ts
+└── tests/
+    ├── catalog.test.ts
+    ├── health.test.ts
+    └── validation.test.ts
 ```
 
-**Planned additions:** shared types/validation under `src/domain/`, service implementations under `src/services/`, JSON routes under `src/routes/`, synthetic fixture data, and `src/channels/ussd/` / `src/channels/whatsapp/`. Persistence files depend on the storage decision. Contract/flow tests and a redacted `evidence/` manifest are also planned; none of these additions exists yet.
+**Planned additions:** listing/matching/price services under `src/services/`, JSON business routes under `src/routes/`, synthetic buyer/price fixtures, and `src/channels/ussd/` / `src/channels/whatsapp/`. Persistence files depend on the storage decision. API/channel integration tests and a redacted `evidence/` manifest are also planned; none of these additions exists yet.
 
 Never commit `.env`, `data/*.db`, raw phone numbers, participant recordings, or private research notes to a public repository. `evidence/` should contain only consented/redacted screenshots and non-identifying metrics.
 
@@ -275,6 +282,12 @@ Public portal for investigation: <https://kamis.kilimo.go.ke/>. This plan **does
 
 Use the definitions in [API_CONTRACT.md, section 2](API_CONTRACT.md#2-canonical-values-and-data-models). The approved demo catalog contains `cropId = "maize"` (`Dry maize`) and `countyId = "kisumu"` (`Kisumu County`). Display labels and menu numbers are not backend IDs. All model fields are required unless explicitly marked optional in the contract; nullable fields remain present with `null`.
 
+- [x] Implement the approved shared model definitions in [src/domain/types.ts](src/domain/types.ts); type checking includes their use by validators.
+- [x] Implement `getCatalog(): Promise<Catalog>` with the approved IDs/labels and independent returned copies in [src/domain/catalog.ts](src/domain/catalog.ts); verified by [tests/catalog.test.ts](tests/catalog.test.ts).
+- [x] Implement `validateCreateListingInput`, `validateBuyerSearchInput`, `validateMarketPriceQuery`, and `ValidationError` in [src/domain/validation.ts](src/domain/validation.ts); verified by [tests/validation.test.ts](tests/validation.test.ts).
+
+These validators accept domain objects with numeric quantities and return typed values or throw `ValidationError` with `code: "VALIDATION_ERROR"`, message `Request validation failed.`, and field details. Future routes/adapters must perform the contract's digit-only text conversion before calling them. Numeric strings are rejected at this domain boundary; HTTP parsing/error mapping is not implemented here.
+
 | Entity | Required fields | Important notes |
 | --- | --- | --- |
 | `FarmerListing` | `id`, `cropId`, `countyId`, `quantityKg`, `createdAt`, `sourceChannel` | Prototype listing created from the farmer's task; no public phone stored |
@@ -323,7 +336,7 @@ A price fixture may use `pricePerKgKes: 55` **only when visibly marked as fabric
 
 **Important architectural choice:** The adapters should call **shared service functions directly** in the same Node process. The `/api/v1` endpoints simply expose those services for tests/diagnostics. Do **not** make a USSD handler call its own server over HTTP; that adds failure points for no benefit.
 
-The approved service boundary is `getCatalog()`, `createListing(input)`, `findBuyerRequests(input)`, and `getMarketPrices(input)`, with the exact typed signatures in contract section 6. Each service validates direct calls. Routes wrap domain values in the agreed JSON envelopes; adapters format the same values for their channel. No service implementation exists yet.
+The approved service boundary is `getCatalog()`, `createListing(input)`, `findBuyerRequests(input)`, and `getMarketPrices(input)`, with the exact typed signatures in contract section 6. `getCatalog()` is implemented in `src/domain/catalog.ts`; listing creation, buyer matching, and price lookup remain unimplemented. Reusable validation is ready for those services. Future routes wrap domain values in the agreed JSON envelopes; adapters format the same values for their channel.
 
 ### Example: creating a farmer listing
 
@@ -380,7 +393,7 @@ The approved service boundary is `getCatalog()`, `createListing(input)`, `findBu
 ### Integration rule
 
 - [x] Agree on JSON shapes and field naming — team approval recorded November 16, 2026 in [API_CONTRACT.md](API_CONTRACT.md#10-team-approval-and-remaining-implementation-decisions).
-- [ ] Put domain TypeScript types/validation into a shared module.
+- [x] Put domain TypeScript types/validation into shared modules — `src/domain/types.ts`, `src/domain/catalog.ts`, and `src/domain/validation.ts`; catalog/validation unit tests, typecheck, and build pass.
 - [ ] Add at least one contract test using the same fixture through both channels.
 - [ ] Announce any API/schema change to Samuel and Fiifi **before merging**.
 
@@ -450,7 +463,7 @@ For `maize + kisumu + 50 kg`, **both channels** must return `buyer-demo-001` and
 - [x] **A1 — All:** Confirm one crop, county, core task, units, and demo/data disclaimers. **Completed design decision:** team approved [API_CONTRACT.md](API_CONTRACT.md) November 16, 2026. **Dependency:** none.
 - [x] **A2 — Wellington + Samuel:** Agree on entity fields, endpoint paths, matching rule, error shapes. **Completed design decision:** team approved [API_CONTRACT.md](API_CONTRACT.md) November 16, 2026. **Dependency:** A1.
 - [ ] **A3 — Wellington:** Publish baseline repo, dependencies, `.env.example`, and `/health`, with reproducible setup evidence. **Dependency:** none. **Partial:** foundation and historical local checks exist; base PR/teammate reproduction evidence remains unconfirmed here.
-- [ ] **A4 — Wellington + Fiifi:** Choose persistence, then create the required initialization, synthetic seed records, data access, and domain types. A SQL schema is conditional on the storage choice. **Dependency:** A1–A2.
+- [ ] **A4 — Wellington + Fiifi:** Choose persistence, then create the required initialization, synthetic seed records, data access, and domain types. A SQL schema is conditional on the storage choice. **Partial:** shared model definitions, canonical catalog, and domain validators are implemented and verified; persistence, initialization, buyer/price seeds, and data access remain unimplemented. **Dependency:** A1–A2.
 - [ ] **A5 — Wellington:** Implement matching service and API/contract tests. **Dependency:** A4.
 
 ### Phase B — build independently against the locked contract
@@ -486,10 +499,10 @@ For `maize + kisumu + 50 kg`, **both channels** must return `buyer-demo-001` and
 - [x] `GET /health` returns 200 with `{"status":"ok"}` — automated check: `npm test` (`tests/health.test.ts`).
 - [ ] Valid listing creates a structured record.
 - [ ] `maize + kisumu + 50 kg` produces expected demo buyer IDs.
-- [ ] Unknown crop/county IDs produce `400` validation errors, not empty matches.
+- [ ] Unknown crop/county IDs produce `400` validation errors, not empty matches. Domain `ValidationError` behavior is unit-tested; HTTP status/error mapping remains unimplemented.
 - [ ] Valid catalog IDs with no qualifying buyers produce `200` and an empty `requests` array.
 - [ ] The buyer minimum of 25 kg matches at 25 kg and fails to match at 10 kg.
-- [ ] Missing, zero, negative, fractional, nonnumeric, or above-10,000 quantities are rejected; valid boundaries 1 and 10,000 are accepted.
+- [x] Domain validators reject missing, zero, negative, fractional, nonnumeric, non-finite, or above-10,000 quantities; valid boundaries 1 and 10,000 are accepted — `tests/validation.test.ts`.
 - [ ] USSD replies always start with `CON ` or `END ` and cover invalid navigation.
 - [ ] WhatsApp webhook verification rejects the wrong token.
 - [ ] WhatsApp POST rejects invalid signatures (when integrated) and deduplicates message IDs.
@@ -568,8 +581,9 @@ Contribution statement (1–2 factual sentences):
 | 2026-11-15 | Team | *Planning document drafted; implementation status not yet verified* | Agree on scope/stack/contracts | Hold design sync and populate GitHub board |
 | 2026-11-15 | Wellington | Local backend foundation: `src/app.ts`, `src/index.ts`, `src/routes/health.ts`; `npm test` (1 passed), `npm run typecheck`, `npm run build`, and compiled-server `/health` smoke check passed on Node 25.4.0 | Switch local runtime to documented Node 24 LTS; team contract decisions and publication/review pending | Review foundation; agree on the shared domain/API contract before database or adapter work |
 | 2026-11-16 | Team / Wellington | Team approval of [API_CONTRACT.md](API_CONTRACT.md); contract and plan reconciled as documentation only | Persistence technology, session storage/retention/restart choices, optional price inclusion, and live test setup remain open | Implement approved shared services/API and fixture-based channel flows in subsequent work; collect verified M4 evidence |
+| 2026-11-16 | Wellington | Shared models, canonical catalog, and domain validation in `src/domain/`; `npm test` (50 passed, including health), `npm run typecheck`, and `npm run build` passed on installed Node 25.4.0; no dependencies added | Persistence, listing/matching/price operations, business HTTP routes, and channel integrations remain unimplemented; project still targets Node 24 | Review shared models/validators; finish remaining A4 storage/fixture work before A5 matching/API implementation |
 
-Historical entries retain the status and test environment recorded on their date. The November 16 documentation review does not add runtime implementation or new runtime test results.
+Historical entries retain the status and test environment recorded at the time. The contract-approval entry describes documentation only; the later shared-models entry records the new implementation and runtime checks.
 
 ### Definition of Done for an individual checklist item
 
@@ -580,7 +594,7 @@ Only tick a task if its **deliverable exists**, another teammate can **reproduce
 ## References and source boundaries
 
 **Project source (assignments, original timeline, roles, communication, and contribution plan):** `SokoLink_Milestone_3_Work_Plan.pdf`, pp. 1–3, supplied by the team.
-**Approved specification:** [API_CONTRACT.md](API_CONTRACT.md), team approval received November 16, 2026. The configured Node.js 24/TypeScript/Express foundation exists. The API design, synthetic maize/Kisumu scope, validation, matching, and channel flows are approved but remain unimplemented. SQLite, other persistence choices, and internal session/event schemas are not approved selections. Repository/testing conventions and M4 reporting guidance do not establish participant permission or provider access.
+**Approved specification:** [API_CONTRACT.md](API_CONTRACT.md), team approval received November 16, 2026. The configured Node.js 24/TypeScript/Express foundation, shared models, catalog, and domain input validation exist. Listing creation, buyer matching, price lookup, business HTTP routes, and channel flows remain unimplemented. SQLite, other persistence choices, and internal session/event schemas are not approved selections. Repository/testing conventions and M4 reporting guidance do not establish participant permission or provider access.
 
 **Provider/technical references:**
 
