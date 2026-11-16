@@ -1,19 +1,22 @@
 # SokoLink shared API contract
 
-**Status: DRAFT — PROPOSED, approval pending.**
+**Status: APPROVED — implementation specification.**
 
 Prepared by Wellington for INFO 4505 Milestone 4, November 15, 2026.
-Samuel, Fiifi, and Amy must review the decisions assigned to them in section 10.
-This document does not record their approval or mark implementation work complete.
+
+**Team approval received:** November 16, 2026. Section 10 records the approved
+decisions and remaining implementation choices. Approval applies to the design;
+it does not mark implementation or testing complete.
 
 The repository currently implements only `GET /health`, returning
 `{"status":"ok"}`. Every `/api/v1` endpoint, model, service, fixture, and channel
-flow below is proposed and unimplemented. This contract adds no runtime code.
+flow below is specified for implementation and remains unimplemented. Prices are
+an optional extension to the minimum demo. This contract adds no runtime code.
 
 ## 1. Shared architecture and responsibilities
 
-Use one Node.js/TypeScript/Express application. Future JSON routes and both
-channel adapters call the same service functions inside that process:
+Use the existing Node.js 24/TypeScript/Express foundation. Future JSON routes and
+both channel adapters call the same service functions inside that process:
 
 ```text
 JSON API routes ───────┐
@@ -34,14 +37,15 @@ They call services directly rather than making HTTP requests to their own server
 HTTP routes expose those services for contract tests and diagnostic clients.
 Future `/webhooks/ussd` and `/webhooks/whatsapp` remain separate channel transport
 endpoints outside `/api/v1`.
-Conversation state is separate from a farmer listing; storage details remain
-undecided. Database implementation and provider webhooks are outside this change.
+Conversation state is separate from a farmer listing. Storage technology remains
+undecided; SQLite is a candidate, not an approved selection. Database code and
+provider webhooks remain unimplemented.
 
 ## 2. Canonical values and data models
 
-**Proposed demo scope:** dry maize in Kisumu County, English prompts, kilograms.
-These are engineering fixtures pending Amy/Fiifi's scope review, not research
-findings. Menu option `1` and display labels are not backend identifiers.
+**Approved demo scope:** dry maize in Kisumu County, English prompts, kilograms.
+These are synthetic engineering fixtures, not research findings or evidence of
+real demand. Menu option `1` and display labels are not backend identifiers.
 
 | Meaning | Canonical value |
 | --- | --- |
@@ -52,10 +56,10 @@ findings. Menu option `1` and display labels are not backend identifiers.
 | Listing channel | `ussd` or `whatsapp` |
 | Demo provenance | `sourceType: "synthetic_demo"`; success envelopes use `dataMode: "demo"` |
 
-TypeScript-style definitions describe the proposed wire/service values; they are
+TypeScript-style definitions describe the approved wire/service values; they are
 not implementations. All fields are required unless marked `?`. Required nullable
 fields must be present with `null`, rather than omitted or filled with invented
-source information. The ID unions describe only the proposed first catalog.
+source information. The ID unions describe only the approved first catalog.
 
 ```typescript
 type CropId = "maize";
@@ -149,13 +153,13 @@ observations are deferred: supporting them would require an agreed model extensi
 with actual source URL, observation date, retrieval date, and provenance. The
 synthetic-only `MarketPrice` above must not be used to represent real observations.
 
-## 3. Validation rules — proposed defaults
+## 3. Validation rules
 
 - `cropId` and `countyId` must exactly match a current catalog ID. Do not silently
   lowercase, guess, or treat a label such as `Kisumu County` as an ID.
 - `quantityKg` and seeded `minQuantityKg` must be finite integers from **1 through
-  10,000 inclusive**. The cap and integer-only rule need team approval; the cap is
-  a demo policy, not a claim about typical farm output. Decimals are rejected.
+  10,000 inclusive**. This approved cap is a demo policy, not a claim about typical
+  farm output. Decimals are rejected.
 - JSON listing bodies must contain a numeric `quantityKg`, not a string, boolean,
   array, or `null`. All four `CreateListingInput` fields are required.
 - HTTP quantity query values are digit strings, converted to numbers before
@@ -178,12 +182,12 @@ synthetic-only `MarketPrice` above must not be used to represent real observatio
 Return a validation error before creating a listing or searching data. A valid
 quantity below every buyer's minimum is not a validation error.
 
-## 4. Proposed HTTP endpoints and exact examples
+## 4. HTTP endpoints and exact examples
 
 All success/error bodies below are JSON with `Content-Type: application/json`.
 POST clients send `Content-Type: application/json`; GET requests have no JSON
 body. All success envelopes include `dataMode: "demo"`. Examples show the complete
-proposed bodies, not evidence that these routes currently exist.
+specified bodies, not evidence that these routes currently exist.
 
 | Method and path | Required input | Success |
 | --- | --- | --- |
@@ -282,7 +286,7 @@ Response: `200 OK`. The IDs and quantity are valid, but 10 kg is below 25 kg.
 
 Request: `GET /api/v1/market-prices?cropId=maize&countyId=kisumu`
 
-Response: `200 OK`, if the team includes prices in the demo scope.
+Response: `200 OK`, when the optional price endpoint is implemented.
 
 ```json
 {
@@ -319,8 +323,8 @@ the milestone demonstration.
 
 Request: `GET /api/v1/buyer-requests?cropId=beans&countyId=kisumu&quantityKg=50`
 
-`beans` is outside the proposed catalog, even though beans exist in the real world.
-Response: `400 Bad Request`.
+`beans` is outside the approved demo catalog, even though beans exist in the real
+world. Response: `400 Bad Request`.
 
 ```json
 {
@@ -415,7 +419,7 @@ An unexpected service/storage failure returns `500 Internal Server Error`:
 
 Do not expose stack traces, credentials, SQL, or personal data. Validation errors
 are not `404`; empty search results are not `404` or `500`. These JSON error
-envelopes apply to the proposed API routes, not automatically to provider webhooks
+envelopes apply to the specified API routes, not automatically to provider webhooks
 or the existing foundation's default Express responses.
 
 ## 6. Deterministic matching and service signatures
@@ -433,7 +437,7 @@ ranking is needed. Prices are filtered by exact crop/county and also ordered by 
 Searches are read-only. A county match does not establish proximity, transport
 cost, willingness to buy, verified demand, or a completed transaction.
 
-Proposed shared service boundary:
+Approved shared service boundary:
 
 ```typescript
 declare function getCatalog(): Promise<Catalog>;
@@ -461,7 +465,7 @@ timestamps, and `sourceChannel` can differ between channels; buyer IDs cannot.
 County and searches for buyer requests. This is a role-play, not evidence of a real
 farmer, buyer, recruitment session, or market observation.
 
-The proposed fixture consists of the section 4 catalog, the single
+The approved fixture consists of the section 4 catalog, the single
 `buyer-demo-001` record (minimum 25 kg), and optionally `price-demo-001` (fabricated
 KES 55/kg). No seed file or database is created by this document.
 
@@ -482,7 +486,7 @@ The optional price must say **"SYNTHETIC sample price — not live or verified"*
 Do not describe these records as verified demand, a current KAMIS price, an actual
 offer, or a successful farmer-to-buyer connection.
 
-## 8. Minimal channel interactions — proposed
+## 8. Minimal channel interactions
 
 Both channels use the same sequence: **crop → county → quantity → buyer results**.
 The first demo goes straight to crop selection; a separate welcome/action menu
@@ -525,7 +529,7 @@ zero-match meaning as USSD. `reset` or `start` clears the task and returns to cr
 selection; a greeting after a completed task also starts again. Do not collect a
 name or phone number as a listing field.
 
-**Session/retry proposal requiring approval:** expire WhatsApp task state after
+**Approved session/retry behavior:** expire WhatsApp task state after
 15 minutes of inactivity; the next message explains expiry and restarts at crop.
 Provider USSD session lifetime is separate. Track processed WhatsApp message IDs
 and completed USSD session IDs so duplicate deliveries do not create another
@@ -535,42 +539,49 @@ task. Storage, deduplication retention, and restart behavior remain open; no
 durable exactly-once guarantee is claimed. Keep transport identifiers out of
 public models and evidence, with short retention and no raw-phone logging.
 
-If approved, prices can be shown after the buyer result without changing matching
+When included, prices can be shown after the buyer result without changing matching
 or the three inputs. They must keep their own synthetic label. If WhatsApp is only
 simulated, label it as simulated in Milestone 4 evidence.
 
-## 9. Differences and clarifications relative to IMPLEMENTATION_PLAN.md
+## 9. Relationship to IMPLEMENTATION_PLAN.md
 
-The architecture, endpoint paths, core entity field names, and inclusive matching
-rule follow sections 3, 5, and 6 of the plan. The following need explicit review;
-the existing plan is unchanged by this draft:
+This document is the approved source for API shapes, validation, service
+signatures, matching, and channel behavior. [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md)
+tracks implementation tasks, setup, evidence, and Milestone 4 coordination. Its
+examples and scope have been reconciled with this specification.
 
-| Plan item | Proposed clarification or difference |
-| --- | --- |
-| Section 9 says a wrong crop/county gives zero matches; section 6 says invalid IDs give `400` | Unknown catalog IDs give `400`. Only valid inputs with no qualifying records give `200` and an empty array. |
-| Section 7 WhatsApp example omits county selection and a quantity prompt | Add both steps explicitly before matching. |
-| Section 7 has a USSD welcome/action menu and optional price branch | Start directly at crop in both channels; defer those extra menus for the smallest demo. |
-| Section 5 leaves the quantity cap and decimal policy unspecified | Propose integer kg, inclusive range 1–10,000; pending agreement. |
-| Section 6 does not fully define catalog/error bodies or service signatures | Specify the envelopes and functions above; add `dataMode` to catalog/listing responses as well as searches/prices. |
-| Section 5 allows `kamis_observation` but does not define null handling for fabricated price provenance | Narrow this draft to synthetic records with required `observedAt: null` and `sourceUrl: null`; add explicit `currency`/`unit`. Real observations need a later extension. |
-| Sections 5/7 request session expiry/reset/deduplication without exact behavior | Propose the session behavior above; retention/storage decisions remain open. |
-| Section 2 still lists the entire stack as TBD | The inspected foundation already uses Node.js/TypeScript/Express. This contract does not decide or implement SQLite. |
+Future changes to this contract must be coordinated with both channel owners and
+recorded as a team decision. Technology choices and optional work listed below
+remain distinct from the approved API behavior.
 
-## 10. Decisions requiring team agreement
+## 10. Team approval and remaining implementation decisions
 
-**All decisions below are pending.** Discuss them before parallel implementation;
-record the accepted contract version and announce changes to both channel owners.
+**The team approved this contract on November 16, 2026.** The following policies
+are approved for implementation; none is a claim that the feature is implemented.
 
-| Decision | Proposed minimum | Review/approval required |
+| Decision | Approved specification | Status |
 | --- | --- | --- |
-| Crop/location and evidence wording | One synthetic dry-maize/Kisumu scenario; English | Amy + Fiifi, reviewed by Samuel + Wellington |
-| Canonical catalog, endpoints, models, service signatures, errors | This draft, including unknown-ID `400` and empty-result `200` | Samuel + Fiifi + Wellington; Amy reviews scope/claims |
-| Quantity decimals and cap | Whole kg only, 1–10,000 inclusive | Samuel + Fiifi + Wellington; Amy checks scenario suitability |
-| Session behavior and duplicate deliveries | 15-minute WhatsApp inactivity expiry, reset/start, reuse completed outcomes | Samuel + Fiifi + Wellington; Amy reviews privacy/evidence handling |
-| Session storage/retention and restart behavior | Choose the smallest approach and state its limitations; no durable guarantee yet | Samuel + Fiifi + Wellington, with Amy on retention |
-| Prices in the minimum demo | Recommend buyer search first; prices optional, always synthetic if included | All four; Amy + Fiifi review data wording |
-| Listing creation and direct HTTP retries | One creation per completed channel task; POST has no idempotency key in v0.1 | Samuel + Fiifi + Wellington |
-| Interaction wording/navigation | The complete three-input flows in section 8 | Samuel + Fiifi, with Amy + Wellington |
+| Crop/location and evidence wording | One synthetic dry-maize/Kisumu scenario; English | Approved |
+| Canonical catalog, endpoints, models, service signatures, errors | Sections 2–6, including unknown-ID `400` and empty-result `200` | Approved |
+| Quantity decimals and cap | Whole kg only, 1–10,000 inclusive | Approved |
+| Session behavior and duplicate deliveries | 15-minute WhatsApp inactivity expiry, reset/start, reuse completed outcomes | Approved |
+| Storage/retention policy | Keep the implementation small and document its limits; storage technology, deduplication retention, and restart behavior remain undecided; no durable guarantee | Approved deferral; no technology selected |
+| Prices in the minimum demo | Buyer search is the minimum; prices are optional and always synthetic if included | Approved |
+| Listing creation and direct HTTP retries | One creation per completed channel task; POST has no idempotency key | Approved |
+| Interaction wording/navigation | The complete three-input flows in section 8 | Approved |
 
-Agreement on this document is separate from implementation and testing. Until the
-routes/services/adapters exist and checks pass, report them as designed or planned.
+Remaining choices, without reopening the approved behavior:
+
+- **Persistence technology and schema:** Wellington + Fiifi, with Samuel on session
+  needs. SQLite and any database client remain candidates, not approved selections.
+- **Session storage, deduplication retention, and restart behavior:** Samuel + Fiifi
+  + Wellington, with Amy on retention/privacy. The 15-minute WhatsApp task timeout
+  is already approved; it does not determine message-ID retention or durability.
+- **Optional price work for Milestone 4:** the team still needs to decide whether
+  to implement and show it for this checkpoint. Buyer search does not depend on it.
+- **Live test setup:** confirm provider access, test-server location, and HTTPS
+  tunnel owner before claiming a live integration.
+
+Real KAMIS observations remain outside this contract and require a later approved
+extension. Until routes/services/adapters exist and checks pass, report them as
+approved design awaiting implementation.
