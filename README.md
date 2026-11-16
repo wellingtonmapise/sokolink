@@ -85,3 +85,45 @@ tests/
 Future routes and channel adapters will call shared services inside this one Node
 application. The reserved directories contain only `.gitkeep` placeholders.
 Keep local `.env` files and SQLite databases out of Git.
+
+## WhatsApp prototype
+
+`GET /webhooks/whatsapp` verifies Meta's subscription challenge using
+`META_VERIFY_TOKEN`. `POST /webhooks/whatsapp` requires a valid
+`X-Hub-Signature-256` computed over the raw request body with `META_APP_SECRET`.
+Set `META_ACCESS_TOKEN`, `META_PHONE_NUMBER_ID`, and `META_API_VERSION` to send
+replies through the WhatsApp Cloud API. Configure these in `.env`, use an HTTPS
+tunnel, register its `/webhooks/whatsapp` URL with Meta, subscribe to messages,
+and use an approved test recipient. Never commit credentials or real phone numbers.
+
+The shared services are not implemented yet. `createApp` accepts injected
+`services` and `sender` for integration; the default services deliberately fail
+with a generic message. Wire the approved `getCatalog`, `createListing`, and
+`findBuyerRequests` services before attempting an end-to-end test. The automated
+WhatsApp tests use explicitly synthetic fixtures and a simulated sender:
+
+```bash
+npm test
+npm run typecheck
+npm run build
+```
+
+To check verification locally after setting `META_VERIFY_TOKEN` and starting the
+server, run the command below; the response should be `123`.
+
+```bash
+curl -G http://localhost:3000/webhooks/whatsapp \
+  --data-urlencode 'hub.mode=subscribe' \
+  --data-urlencode 'hub.verify_token=YOUR_TOKEN' \
+  --data-urlencode 'hub.challenge=123'
+```
+The tests also exercise signed POST requests without Meta credentials.
+
+Sessions and processed message outcomes are held only in process memory. Tasks
+expire after 15 minutes of inactivity; expired task records are discarded when
+that sender next writes, and message outcomes are pruned on later traffic after
+15 minutes; restarts and multiple instances do not share state.
+There is no durable exactly-once or outbound delivery guarantee. A failed search
+can be retried with a new message without creating a second listing while the
+session remains alive. Live Meta delivery and shared-backend integration remain
+unverified; simulated results are not evidence of real buyers or farmer testing.
