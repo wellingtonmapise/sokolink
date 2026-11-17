@@ -2,9 +2,11 @@
 
 Low-bandwidth buyer discovery platform for Kenyan smallholder farmers.
 
-The current backend foundation provides `GET /health`, returning HTTP 200 with
-`{"status":"ok"}`. Database storage, buyer matching, and business API endpoints are not implemented yet.
-USSD and WhatsApp adapters exist but require shared services for an end-to-end flow.
+The application provides `GET /health` and USSD/WhatsApp adapters backed by one
+shared synthetic catalog, listing, and buyer-search service during normal startup.
+All buyer data are demonstration data, not real or verified buyers. Listings and
+sessions exist only in memory. Database storage, REST `/api/v1` endpoints, and
+market-price functionality remain unimplemented.
 
 ## Requirements
 
@@ -62,10 +64,11 @@ npm run build
 npm start
 ```
 
-`npm test` uses Node's built-in test runner with Supertest to check the HTTP status,
-JSON content type, and exact health response. Tests import the Express app without
-starting the development listener or requiring external services. Type checking
-includes source and tests; the build writes only application code to `dist/`.
+`npm test` uses Node's built-in test runner and Supertest for domain, service,
+channel, and HTTP integration checks, including signed WhatsApp requests with a
+simulated sender. Tests do not require provider credentials or start the development
+listener. Type checking includes source and tests; the build writes only
+application code to `dist/`.
 `npm start` runs the compiled application and reads `.env`.
 
 ## Structure
@@ -74,16 +77,21 @@ includes source and tests; the build writes only application code to `dist/`.
 src/
   app.ts             Express app and route registration
   index.ts           Environment loading, port validation, and server listener
+  domain/            Approved models, canonical catalog, and validation
   routes/health.ts   GET /health
-  services/          Reserved for shared business services
+  services/          SharedServices interface and in-memory synthetic service
   db/                Reserved for database code
-  channels/          Reserved for USSD and WhatsApp adapters
+  channels/          USSD and WhatsApp adapters
 tests/
-  health.test.ts     Health endpoint test
+  *.test.ts          Domain, service, channel, and application integration tests
 ```
 
-Future routes and channel adapters will call shared services inside this one Node
-application. The channel directories contain prototype adapters; shared services and storage remain pending.
+`createApp()` creates one synthetic service instance and passes it to both channel
+flows. `src/index.ts` starts the exported application. Tests can inject one
+`services: SharedServices` object for both adapters and a mock WhatsApp `sender`.
+The interface is defined in `src/services/types.ts` using the approved domain models.
+Separate application instances/processes have separate in-memory data. This is a
+local demonstration with no persistence or production-readiness guarantee.
 Keep local `.env` files and SQLite databases out of Git.
 
 ## WhatsApp prototype
@@ -96,11 +104,10 @@ replies through the WhatsApp Cloud API. Configure these in `.env`, use an HTTPS
 tunnel, register its `/webhooks/whatsapp` URL with Meta, subscribe to messages,
 and use an approved test recipient. Never commit credentials or real phone numbers.
 
-The shared services are not implemented yet. `createApp` accepts injected
-`services` and `sender` for integration; the default services deliberately fail
-with a generic message. Wire the approved `getCatalog`, `createListing`, and
-`findBuyerRequests` services before attempting an end-to-end test. The automated
-WhatsApp tests use explicitly synthetic fixtures and a simulated sender:
+The default application uses the shared synthetic service for `getCatalog`,
+`createListing`, and `findBuyerRequests`. `createApp({ services, sender })` can
+replace the backend and outbound transport for tests. Automated WhatsApp and
+cross-channel integration tests use synthetic data and a simulated sender:
 
 ```bash
 npm test
@@ -125,26 +132,39 @@ that sender next writes, and message outcomes are pruned on later traffic after
 15 minutes; restarts and multiple instances do not share state.
 There is no durable exactly-once or outbound delivery guarantee. A failed search
 can be retried with a new message without creating a second listing while the
-session remains alive. Live Meta delivery and shared-backend integration remain
-unverified; simulated results are not evidence of real buyers or farmer testing.
+session remains alive. Local shared-backend integration is covered by automated
+tests; live Meta delivery remains unverified. Simulated results are not evidence
+of real buyers or farmer testing.
 
 ## USSD prototype
 
 `POST /webhooks/ussd` accepts Africa's Talking form-encoded `sessionId`,
-`serviceCode`, `phoneNumber`, and cumulative `text`. The adapter uses injected
-`ussdServices` for the catalog, listing creation, and buyer matching. The default
-services are unavailable until the shared backend is connected. Automated tests
-use synthetic fixtures; they do not establish sandbox connectivity or farmer
-usability. No phone number is included in a listing or intentionally logged.
+`serviceCode`, `phoneNumber`, and cumulative `text`. The adapter uses the same
+`SharedServices` instance as WhatsApp for catalog, listing creation, and matching.
+Normal startup supplies the in-memory synthetic implementation. Automated tests
+do not establish sandbox connectivity or farmer usability. No phone number is
+included in a listing or intentionally logged.
 
-Completed outcomes and listing IDs are retained in process memory for 15 minutes
-from the last final callback; this prototype retention is not a durable
-exactly-once guarantee and is lost on restart. A failed search can retry without
-creating another listing during that period. Coordinate production retention and
-session behavior with the team. 
+Listing IDs and completed replies are retained for 15 minutes from the last
+timestamp recorded for final-input processing. Returning a cached reply does not
+update that timestamp or extend expiry. A retry that resumes listing/search work
+after a failure records a new timestamp while reusing any retained listing ID.
+Expired records are removed on subsequent callbacks; replaying the final input
+after expiry can create another listing. This process-local protection is lost on
+restart and is not a durable exactly-once guarantee. The contract leaves USSD
+deduplication retention open; its 15-minute inactivity requirement applies to
+WhatsApp, not this USSD cache.
 
-For a local synthetic callback demo (this is not the Africa's Talking simulator),
-run `npm run demo:ussd` and in another terminal send:
+For a local callback using normal startup, run `npm run dev` and send:
+
+```bash
+curl -X POST http://localhost:3000/webhooks/ussd \
+  --data-urlencode 'sessionId=demo-1' --data-urlencode 'serviceCode=*123#' \
+  --data-urlencode 'phoneNumber=+254700000000' --data-urlencode 'text=1*1*50'
+```
+
+Alternatively, `npm run demo:ussd` starts the same configured application on
+localhost port 3001. In another terminal send:
 
 ```bash
 curl -X POST http://127.0.0.1:3001/webhooks/ussd \
@@ -153,11 +173,7 @@ curl -X POST http://127.0.0.1:3001/webhooks/ussd \
 ```
 
 Use `text=` for the first screen, `1` for the second, and `1*1` for the
-quantity prompt. Use a new session ID for a different completed attempt. The
-fixtures are isolated to this local demo and are not a shared backend.
-
-The local demo injects the same in-memory synthetic service into both channel
-adapters. Its listing records and buyer fixture exist only in memory and disappear
-on restart. The normal server still requires shared services to be configured; it
-does not expose this demo service by default. This does not implement the shared
-HTTP API, durable storage, an Africa's Talking sandbox, or real buyers.
+quantity prompt. Use a new session ID for a different completed attempt. Both
+startup paths use the same service-construction code; each process has its own
+in-memory data. These local checks do not establish an Africa's Talking sandbox
+connection, durable storage, or real buyers.

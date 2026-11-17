@@ -2,13 +2,14 @@ import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { test } from "node:test";
 import request from "supertest";
-import { WhatsAppFlow, type WhatsAppServices } from "../src/channels/whatsapp/flow.js";
+import { WhatsAppFlow } from "../src/channels/whatsapp/flow.js";
+import type { SharedServices } from "../src/services/types.js";
 import { CloudApiClient } from "../src/channels/whatsapp/client.js";
 import { createApp } from "../src/app.js";
 
 function fixture() {
   let listings = 0; let searches = 0; let failSearch = false;
-  const services: WhatsAppServices = {
+  const services: SharedServices = {
     getCatalog: async () => ({ crops: [{ id: "maize", label: "Dry maize" }], counties: [{ id: "kisumu", label: "Kisumu County" }] }),
     createListing: async input => { listings++; return { ...input, id: "listing", createdAt: "2026-01-01T00:00:00Z" }; },
     findBuyerRequests: async input => { searches++; if (failSearch) throw new Error("offline"); return input.quantityKg < 25 ? [] : [{ id: "buyer-demo-001", cropId: "maize", countyId: "kisumu", minQuantityKg: 25, displayName: "SYNTHETIC Buyer A", status: "active", sourceType: "synthetic_demo" }]; }

@@ -1,15 +1,9 @@
-// These local types mirror the approved service boundary until shared domain types exist.
-type CropId = "maize";
-export interface Catalog { crops: { id: CropId; label: string }[]; counties: { id: "kisumu"; label: string }[] }
-export interface SearchInput { cropId: CropId; countyId: "kisumu"; quantityKg: number }
-export interface WhatsAppServices {
-  getCatalog(): Promise<Catalog>;
-  createListing(input: SearchInput & { sourceChannel: "whatsapp" }): Promise<SearchInput & { sourceChannel: "whatsapp"; id: string; createdAt: string }>;
-  findBuyerRequests(input: SearchInput): Promise<{ id: string; cropId: CropId; countyId: "kisumu"; minQuantityKg: number; displayName: string; status: "active" | "inactive"; sourceType: "synthetic_demo" }[]>;
-}
+import type { BuyerSearchInput, CountyId, CropId } from "../../domain/types.js";
+import type { SharedServices } from "../../services/types.js";
+
 const TTL = 15 * 60 * 1000;
 const failure = "Something went wrong. Please try again.";
-type Session = { updated: number; step: "crop" | "county" | "quantity" | "search" | "done"; cropId?: CropId; countyId?: "kisumu"; quantityKg?: number; listingId?: string };
+type Session = { updated: number; step: "crop" | "county" | "quantity" | "search" | "done"; cropId?: CropId; countyId?: CountyId; quantityKg?: number; listingId?: string };
 
 /** Process-local prototype; inject a different implementation when storage is agreed. */
 export class WhatsAppFlow {
@@ -17,7 +11,7 @@ export class WhatsAppFlow {
   private outcomes = new Map<string, { reply: string; time: number }>();
   private pending = new Map<string, Promise<string>>();
   private queue: Promise<void> = Promise.resolve();
-  constructor(private services: WhatsAppServices, private now: () => number = Date.now) {}
+  constructor(private services: SharedServices, private now: () => number = Date.now) {}
 
   handle(sender: string, messageId: string, text: string): Promise<string> {
     const inFlight = this.pending.get(messageId);
@@ -63,7 +57,7 @@ export class WhatsAppFlow {
         if (!choice) reply = `Invalid selection. ${await this.prompt(session)}`;
         else {
           if (session.step === "crop") { session.cropId = choice.id as CropId; session.step = "county"; }
-          else { session.countyId = choice.id as "kisumu"; session.step = "quantity"; }
+          else { session.countyId = choice.id as CountyId; session.step = "quantity"; }
           reply = await this.prompt(session);
         }
       } else {
@@ -78,7 +72,7 @@ export class WhatsAppFlow {
           session.quantityKg = quantity;
           session.step = "search";
         }
-        const input: SearchInput = { cropId: session.cropId!, countyId: session.countyId!, quantityKg: session.quantityKg! };
+        const input: BuyerSearchInput = { cropId: session.cropId!, countyId: session.countyId!, quantityKg: session.quantityKg! };
         if (!session.listingId) {
           const listing = await this.services.createListing({ ...input, sourceChannel: "whatsapp" });
           session.listingId = listing.id;
