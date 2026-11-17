@@ -2,9 +2,11 @@ import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { test } from "node:test";
 import request from "supertest";
-import { app, createApp } from "../src/app.js";
+import { createApp } from "../src/app.js";
+import { openDatabase } from "../src/db/database.js";
 import type { BuyerRequest, Catalog, FarmerListing } from "../src/domain/types.js";
 import { createSyntheticDemoService } from "../src/services/synthetic-demo.js";
+import { createSqliteService } from "../src/services/sqlite.js";
 import type { SharedServices } from "../src/services/types.js";
 
 function callback(application: ReturnType<typeof createApp>, text: string, sessionId = "integration-session") {
@@ -50,8 +52,8 @@ function webhookHarness(services?: SharedServices) {
   return { application, sendWhatsApp };
 }
 
-test("the application used by normal startup has a working synthetic USSD backend", async () => {
-  const response = await callback(app, "1*1*50", "normal-startup");
+test("the application factory supports a synthetic USSD backend", async () => {
+  const response = await callback(createApp(), "1*1*50", "factory-default");
   assert.match(response.text, /SYNTHETIC DEMO.*buyer-demo-001/);
   assert.match(response.text, /Not a real buyer/);
 });
@@ -86,65 +88,73 @@ for (const { quantityKg, expectedIds } of [
   });
 }
 
-test("one injected canonical service handles REST, both channels, invalid input, and retries", { timeout: 5000 }, async () => {
-  const backend = createSyntheticDemoService();
-  const catalogs: Catalog[] = [];
-  const listings: FarmerListing[] = [];
-  const matches: BuyerRequest[][] = [];
-  const services: SharedServices = {
-    async getCatalog() {
-      const catalog = await backend.getCatalog();
-      catalogs.push(catalog);
-      return catalog;
-    },
-    async createListing(input) {
-      const listing = await backend.createListing(input);
-      listings.push(listing);
-      return listing;
-    },
-    async findBuyerRequests(input) {
-      const buyers = await backend.findBuyerRequests(input);
-      matches.push(buyers);
-      return buyers;
-    },
-  };
-  const { application, sendWhatsApp } = webhookHarness(services);
+for (const storage of ["memory", "sqlite"]) {
+  test(`one injected ${storage} service handles REST, both channels, invalid input, and retries`, { timeout: 5000 }, async (t) => {
+    const database = storage === "sqlite" ? openDatabase(":memory:") : undefined;
+    if (database) t.after(() => { database.close(); });
+    const backend = database ? createSqliteService(database) : createSyntheticDemoService();
+    const catalogs: Catalog[] = [];
+    const listings: FarmerListing[] = [];
+    const matches: BuyerRequest[][] = [];
+    const services: SharedServices = {
+      async getCatalog() {
+        const catalog = await backend.getCatalog();
+        catalogs.push(catalog);
+        return catalog;
+      },
+      async createListing(input) {
+        const listing = await backend.createListing(input);
+        listings.push(listing);
+        return listing;
+      },
+      async findBuyerRequests(input) {
+        const buyers = await backend.findBuyerRequests(input);
+        matches.push(buyers);
+        return buyers;
+      },
+    };
+    const { application, sendWhatsApp } = webhookHarness(services);
 
-  assert.match((await callback(application, "1*1*0", "invalid")).text, /END Invalid input/);
-  await sendWhatsApp("greeting", "hi");
-  await sendWhatsApp("crop", "1");
-  await sendWhatsApp("county", "1");
-  assert.match(await sendWhatsApp("invalid-quantity", "0"), /Invalid quantity/);
-  await request(application).post("/api/v1/listings").send({
-    cropId: "maize", countyId: "kisumu", quantityKg: 0, sourceChannel: "ussd",
-  }).expect(400);
-  assert.equal(listings.length, 0);
+    assert.match((await callback(application, "1*1*0", "invalid")).text, /END Invalid input/);
+    await sendWhatsApp("greeting", "hi");
+    await sendWhatsApp("crop", "1");
+    await sendWhatsApp("county", "1");
+    assert.match(await sendWhatsApp("invalid-quantity", "0"), /Invalid quantity/);
+    await request(application).post("/api/v1/listings").send({
+      cropId: "maize", countyId: "kisumu", quantityKg: 0, sourceChannel: "ussd",
+    }).expect(400);
+    assert.equal(listings.length, 0);
 
-  const ussdReply = (await callback(application, "1*1*50")).text;
-  const whatsappReply = await sendWhatsApp("quantity", "50");
-  assert.equal(listings.length, 2);
-  assert.deepEqual(listings.map((listing) => listing.sourceChannel), ["ussd", "whatsapp"]);
-  assert.notEqual(listings[0].id, listings[1].id);
-  assert.deepEqual(matches[0], matches[1]);
-  assert.deepEqual(matches[0].map((buyer) => buyer.id), ["buyer-demo-001"]);
-  const expectedCatalog = await backend.getCatalog();
-  const catalogResponse = await request(application).get("/api/v1/catalog").expect(200);
-  assert.deepEqual(catalogResponse.body, { ...expectedCatalog, dataMode: "demo" });
-  const listingResponse = await request(application).post("/api/v1/listings").send({
-    cropId: "maize", countyId: "kisumu", quantityKg: 50, sourceChannel: "whatsapp",
-  }).expect(201);
-  assert.deepEqual(listingResponse.body, { listing: listings[2], dataMode: "demo" });
-  assert.equal(listings.length, 3);
-  assert.equal(new Set(listings.map((listing) => listing.id)).size, 3);
-  const searchResponse = await request(application).get("/api/v1/buyer-requests")
-    .query({ cropId: "maize", countyId: "kisumu", quantityKg: "50" }).expect(200);
-  assert.deepEqual(searchResponse.body, { requests: matches[0], dataMode: "demo" });
-  assert.deepEqual(matches[2], matches[0]);
-  assert.ok(catalogs.length > 0);
-  for (const catalog of catalogs) assert.deepEqual(catalog, expectedCatalog);
+    const ussdReply = (await callback(application, "1*1*50")).text;
+    const whatsappReply = await sendWhatsApp("quantity", "50");
+    assert.equal(listings.length, 2);
+    assert.deepEqual(listings.map((listing) => listing.sourceChannel), ["ussd", "whatsapp"]);
+    assert.notEqual(listings[0].id, listings[1].id);
+    assert.deepEqual(matches[0], matches[1]);
+    assert.deepEqual(matches[0].map((buyer) => buyer.id), ["buyer-demo-001"]);
+    const expectedCatalog = await backend.getCatalog();
+    const catalogResponse = await request(application).get("/api/v1/catalog").expect(200);
+    assert.deepEqual(catalogResponse.body, { ...expectedCatalog, dataMode: "demo" });
+    const listingResponse = await request(application).post("/api/v1/listings").send({
+      cropId: "maize", countyId: "kisumu", quantityKg: 50, sourceChannel: "whatsapp",
+    }).expect(201);
+    assert.deepEqual(listingResponse.body, { listing: listings[2], dataMode: "demo" });
+    assert.equal(listings.length, 3);
+    assert.equal(new Set(listings.map((listing) => listing.id)).size, 3);
+    const searchResponse = await request(application).get("/api/v1/buyer-requests")
+      .query({ cropId: "maize", countyId: "kisumu", quantityKg: "50" }).expect(200);
+    assert.deepEqual(searchResponse.body, { requests: matches[0], dataMode: "demo" });
+    assert.deepEqual(matches[2], matches[0]);
+    assert.ok(catalogs.length > 0);
+    for (const catalog of catalogs) assert.deepEqual(catalog, expectedCatalog);
 
-  assert.equal((await callback(application, "1*1*50")).text, ussdReply);
-  assert.equal(await sendWhatsApp("quantity", "50"), whatsappReply);
-  assert.equal(listings.length, 3);
-  assert.equal(matches.length, 3);
-});
+    assert.equal((await callback(application, "1*1*50")).text, ussdReply);
+    assert.equal(await sendWhatsApp("quantity", "50"), whatsappReply);
+    assert.equal(listings.length, 3);
+    assert.equal(matches.length, 3);
+    if (database) {
+      const saved = database.prepare("SELECT * FROM farmer_listings ORDER BY rowid").all();
+      assert.deepEqual(saved, listings);
+    }
+  });
+}

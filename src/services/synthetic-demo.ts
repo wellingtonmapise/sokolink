@@ -4,9 +4,13 @@ import type { BuyerRequest, BuyerSearchInput, CreateListingInput, FarmerListing 
 import { validateBuyerSearchInput, validateCreateListingInput } from "../domain/validation.js";
 import type { SharedServices } from "./types.js";
 
-// Local demo only: synthetic buyer data and listings disappear when the process exits.
-export function createSyntheticDemoService(buyerRequests?: readonly BuyerRequest[]): SharedServices {
+// Buyer requests are synthetic demo fixtures. A supplied writer can persist listings.
+export function createSyntheticDemoService(
+  buyerRequests?: readonly BuyerRequest[],
+  saveListing?: (listing: FarmerListing) => void,
+): SharedServices {
   const listings: FarmerListing[] = [];
+  const writeListing = saveListing ?? ((listing: FarmerListing) => { listings.push(listing); });
   const buyers: BuyerRequest[] = buyerRequests
     ? buyerRequests.map(buyer => ({ ...buyer }))
     : [{ id: "buyer-demo-001", cropId: "maize", countyId: "kisumu", minQuantityKg: 25, displayName: "Synthetic demo buyer", status: "active", sourceType: "synthetic_demo" }];
@@ -14,7 +18,7 @@ export function createSyntheticDemoService(buyerRequests?: readonly BuyerRequest
     getCatalog,
     async createListing(input: CreateListingInput): Promise<FarmerListing> {
       const listing: FarmerListing = { ...validateCreateListingInput(input), id: randomUUID(), createdAt: new Date().toISOString() };
-      listings.push(listing);
+      writeListing(listing);
       return { ...listing };
     },
     async findBuyerRequests(input: BuyerSearchInput): Promise<BuyerRequest[]> {

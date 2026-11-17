@@ -4,9 +4,9 @@ Low-bandwidth buyer discovery platform for Kenyan smallholder farmers.
 
 The application provides `GET /health`, three REST endpoints, and USSD/WhatsApp
 adapters backed by one shared catalog, listing, and buyer-search service during normal startup.
-All buyer data are demonstration data, not real or verified buyers. Listings and
-sessions exist only in memory. Database storage and market-price functionality
-remain unimplemented.
+All buyer data are demonstration data, not real or verified buyers. Farmer
+listings persist in SQLite during normal startup; channel sessions remain in
+memory. Market-price functionality remains unimplemented.
 
 ## Requirements
 
@@ -55,6 +55,74 @@ Expected response:
 {"status":"ok"}
 ```
 
+## SQLite listing storage
+
+`npm ci` installs `better-sqlite3` and its TypeScript types; no separate database
+server is required. The driver is a native module, so keep Node 24 active when
+installing and running the project. The installed driver has been tested on
+Node 24.22.3. See the [driver API](https://github.com/WiseLibs/better-sqlite3/blob/master/docs/api.md).
+
+The normal server and USSD demo runner read this setting from `.env`:
+
+```dotenv
+DATABASE_PATH=./data/sokolink.db
+```
+
+This is also the default when the variable is absent. Relative paths are resolved
+from the working directory; run commands from the repository root. Missing parent
+directories are created automatically. An empty path is rejected rather than
+silently falling back to temporary storage. Schema initialization is transactional
+and repeatable; it preserves existing rows.
+
+The single `farmer_listings` table contains exactly `id`, `cropId`, `countyId`,
+`quantityKg`, `sourceChannel`, and `createdAt`. IDs and UTC timestamps are generated
+by the shared service. The strict table enforces required fields, a unique primary
+key, approved crop/county/channel values, and whole quantities from 1 to 10,000 kg.
+An index on `createdAt` supports chronological inspection. No buyer, session,
+message-ID, or price tables are created.
+
+Each running server owns one database connection and injects one SQLite-backed
+service into REST, USSD, and WhatsApp. Writes commit before listing creation
+succeeds. File databases use WAL mode and full synchronization. Ctrl+C/SIGTERM
+stops the HTTP listener, then closes the database; startup/listen failures also
+release owned resources. Database errors propagate to the existing generic API
+or channel error handling.
+
+Listings survive restarts. Processes using the same file can see committed
+listings, but their conversation and deduplication state remains separate and is
+lost on restart. A replay after restart can therefore create another listing.
+This remains a local demo without durable exactly-once processing, a backup
+workflow, or automatic schema migrations. Future schema/catalog changes need an
+explicit upgrade plan. Buyer fixtures and catalog values remain deterministic
+code fixtures; buyers are synthetic and matching rules are unchanged.
+
+If the SQLite CLI is installed, inspect the default file with:
+
+```bash
+sqlite3 -readonly ./data/sokolink.db \
+  'SELECT id, cropId, countyId, quantityKg, sourceChannel, createdAt FROM farmer_listings ORDER BY createdAt;'
+```
+
+To reset local demo listings, stop the application first, then run:
+
+```bash
+sqlite3 ./data/sokolink.db 'DELETE FROM farmer_listings;'
+```
+
+Use your configured path in these commands if it differs. This deletes all
+listings in that file; restarting the app also clears its in-memory sessions.
+There is no listing-read/delete HTTP endpoint. Database files, WAL/SHM files, and
+local `.env` files are already excluded by `.gitignore`; use a `.db`, `.sqlite`,
+or `.sqlite3` extension for custom local database files.
+
+For an isolated demo, choose another file or explicitly request temporary storage:
+
+```bash
+DATABASE_PATH=./data/ussd-demo.db npm run demo:ussd
+# Or discard listings when this demo exits:
+DATABASE_PATH=:memory: npm run demo:ussd
+```
+
 ## REST API demo
 
 Start the local server with `npm run dev` as above. The approved
@@ -68,9 +136,9 @@ Start the local server with `npm run dev` as above. The approved
 
 **SYNTHETIC DEMO:** Buyer records are fabricated and do not establish real demand
 or verified buyers. All successful API responses include `dataMode: "demo"`.
-Listings and channel sessions are in memory and disappear on restart; separate
-processes do not share them. Creating a listing does not contact a buyer or place
-an order. Repeating a listing POST can create another listing.
+Listings persist in the configured SQLite file; channel sessions disappear on
+restart. Creating a listing does not contact a buyer or place an order. Repeating
+a listing POST can create another listing.
 
 Retrieve the catalog:
 
@@ -145,7 +213,9 @@ npm start
 
 `npm test` uses Node's built-in test runner and Supertest for domain, service,
 channel, and HTTP integration checks, including signed WhatsApp requests with a
-simulated sender. Tests do not require provider credentials or start the development
+simulated sender. SQLite tests use `:memory:` or temporary files, including fresh
+processes for restart/shutdown checks; they never open the developer's local
+database. Tests do not require provider credentials or start the development
 listener. Type checking includes source and tests; the build writes only
 application code to `dist/`.
 `npm start` runs the compiled application and reads `.env`.
@@ -156,24 +226,29 @@ application code to `dist/`.
 src/
   app.ts             Express app and route registration
   index.ts           Environment loading, port validation, and server listener
+  server.ts          SQLite-backed startup and connection/shutdown lifecycle
   domain/            Approved models, canonical catalog, and validation
   routes/health.ts   GET /health
   routes/api/        Catalog, listings, buyer search, and API error handling
-  services/          SharedServices interface and in-memory synthetic service
-  db/                Reserved for database code
+  services/          Shared domain logic, in-memory demo, and SQLite-backed service
+  db/                Database opening and idempotent listing schema initialization
   channels/          USSD and WhatsApp adapters
 tests/
   *.test.ts          Domain, service, channel, and application integration tests
 ```
 
-`createApp()` creates one synthetic service instance and passes that same object
-to the API router and both channel flows. `src/index.ts` starts the exported
-application. Tests can inject one `services: SharedServices` object for all three
-interfaces and a mock WhatsApp `sender`. JSON parsing is scoped to listing POSTs;
-WhatsApp signature verification still receives its raw request body.
+`src/index.ts` and `scripts/ussd-demo.ts` use `startServer()` to open SQLite and
+pass one service object through `createApp({ services })` to the API router and
+both channel flows. Importing `app.ts` opens no database and starts no listener.
+`createApp()` retains an in-memory service default for tests; tests can inject one
+`services: SharedServices` object backed by an isolated SQLite database, plus a
+mock WhatsApp `sender`. Callers that open a database directly own its closure.
+JSON parsing is scoped to listing POSTs; WhatsApp signature verification still
+receives its raw request body.
 The interface is defined in `src/services/types.ts` using the approved domain models.
-Separate application instances/processes have separate in-memory data. This is a
-local demonstration with no persistence or production-readiness guarantee.
+Listing creation and buyer matching share their existing implementation across
+both storage choices. This is a local demonstration, not a production-readiness
+guarantee; persistent listings do not make session state durable.
 Keep local `.env` files and SQLite databases out of Git.
 
 ## WhatsApp prototype
@@ -186,8 +261,9 @@ replies through the WhatsApp Cloud API. Configure these in `.env`, use an HTTPS
 tunnel, register its `/webhooks/whatsapp` URL with Meta, subscribe to messages,
 and use an approved test recipient. Never commit credentials or real phone numbers.
 
-The default application uses the shared synthetic service for `getCatalog`,
-`createListing`, and `findBuyerRequests`. `createApp({ services, sender })` can
+Normal startup uses the SQLite-backed shared service for `getCatalog`,
+`createListing`, and `findBuyerRequests`; buyer results remain synthetic.
+`createApp({ services, sender })` can
 replace the backend and outbound transport for tests. Automated WhatsApp and
 cross-channel integration tests use synthetic data and a simulated sender:
 
@@ -223,8 +299,8 @@ of real buyers or farmer testing.
 `POST /webhooks/ussd` accepts Africa's Talking form-encoded `sessionId`,
 `serviceCode`, `phoneNumber`, and cumulative `text`. The adapter uses the same
 `SharedServices` instance as WhatsApp for catalog, listing creation, and matching.
-Normal startup supplies the in-memory synthetic implementation. Automated tests
-do not establish sandbox connectivity or farmer usability. No phone number is
+Normal startup supplies the SQLite-backed implementation with synthetic buyers.
+Automated tests do not establish sandbox connectivity or farmer usability. No phone number is
 included in a listing or intentionally logged.
 
 Listing IDs and completed replies are retained for 15 minutes from the last
@@ -256,6 +332,7 @@ curl -X POST http://127.0.0.1:3001/webhooks/ussd \
 
 Use `text=` for the first screen, `1` for the second, and `1*1` for the
 quantity prompt. Use a new session ID for a different completed attempt. Both
-startup paths use the same service-construction code; each process has its own
-in-memory data. These local checks do not establish an Africa's Talking sandbox
-connection, durable storage, or real buyers.
+startup paths use the same service-construction and lifecycle code. They share
+listings when configured with the same file, while sessions remain process-local.
+These local checks do not establish an Africa's Talking sandbox connection,
+durable deduplication, or real buyers.
