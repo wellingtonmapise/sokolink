@@ -10,7 +10,7 @@
 
 > **How to use this file:** Track work and link its reviewed artifact or issue/PR next to each checkbox. Checked design tasks record approval; they do not imply runtime implementation. [API_CONTRACT.md](API_CONTRACT.md) is the source for API shapes and behavior. Keep this plan current when scope, ownership, or deadlines change.
 
-**Verified repository state:** The Express foundation, shared domain types, canonical catalog, reusable input validation, and their automated tests exist. `GET /health` remains the only HTTP endpoint. Listing creation, buyer matching, price lookup, all `/api/v1` routes, seed data, database code, USSD, and WhatsApp remain unimplemented. Persistence technology, including whether to use SQLite, is undecided. The approved API contract is unchanged; current implementation progress is recorded here.
+**Verified repository state:** Normal startup now connects USSD and WhatsApp to one in-memory synthetic service for catalog retrieval, validated listing creation, and buyer matching. Both adapters use the canonical `SharedServices` interface and approved domain models. `/health` and channel webhooks exist; all REST `/api/v1` routes, market-price lookup, and database persistence remain unimplemented. The suite passes 68 tests on Node 24.22.3, including signed webhook/cross-channel integration, ASCII buyer-ID ordering, and fixed USSD cache-expiry checks. Live provider connectivity, participant evidence, and durable session/storage behavior remain unverified. The approved API contract is unchanged.
 
 ---
 
@@ -18,7 +18,7 @@
 
 **Goal:** Prototype **one realistic farmer-to-buyer search task** for Kenyan smallholder farmers, accessible through (1) basic-phone **USSD** and (2) **WhatsApp**. Both channels will use **one shared backend and the same explicitly synthetic demo data**. The approved scenario is dry maize in Kisumu County, with English prompts and whole kilograms. The project also investigates access, usability, trust, and what low-bandwidth technology can and cannot solve.
 
-**Critical path:** Approved contract → choose the minimal persistence approach and seed synthetic buyer requests → implement shared services and API endpoints → connect USSD and WhatsApp adapters → perform labeled tests → capture evidence for Milestone 4. Both channel owners can start fixture-based flows against the approved contract in parallel.
+**Critical path:** The approved contract, in-memory synthetic service, channel adapters, and local integration tests are implemented. Next: agree on persistence/data lifecycle, implement the REST API, verify provider setup, and capture labeled evidence for Milestone 4. Market prices remain optional.
 
 **Interviews and live KAMIS access do not block the demo.** Buyer search is the minimum; synthetic market prices are optional. Real market observations require a later contract extension. If research justifies changing the approved flow, record a team decision and design iteration.
 
@@ -94,7 +94,7 @@ The team approved [API_CONTRACT.md](API_CONTRACT.md) on **November 16, 2026**. F
 
 ## 3. Architecture: one backend, two thin adapters
 
-**Approved target architecture; only `/health` is currently registered:**
+**Architecture status:** `/health` and both channel webhook routes are registered. The adapters share one synthetic service instance per application. REST routes and durable storage in the target below remain planned.
 
 ```text
 USSD callback          WhatsApp webhook          /api/v1 JSON routes
@@ -112,7 +112,7 @@ USSD adapter           WhatsApp adapter                  |
 
 **Rule:** Channel code must not implement its own matching logic or maintain a separate list of buyers. Both channel adapters call the same service. This is what makes a USSD-versus-WhatsApp comparison meaningful.
 
-**Existing stack:** Node.js 24 is the configured target in `.nvmrc` and `package.json`. The foundation uses TypeScript with ES modules/NodeNext resolution, Express, and dotenv. Node's built-in test runner covers domain validation/catalog behavior; Supertest covers `/health`; `tsx` supports development and TypeScript tests. Domain validation uses built-in JavaScript checks without additional dependencies. Database code and business operations remain unimplemented, and no database client has been selected.
+**Existing stack:** Node.js 24 is the configured target in `.nvmrc` and `package.json`; integration checks passed on Node 24.22.3. TypeScript uses ES modules/NodeNext resolution. Express and dotenv support the server; Node's test runner, Supertest, and `tsx` cover domain, service, channel, and HTTP integration behavior. `SharedServices` in `src/services/types.ts` uses the approved domain models. The synthetic service keeps listings/buyers in process memory; no database client has been selected or added.
 
 ### Existing repository structure
 
@@ -137,15 +137,23 @@ sokolink/
 │   │   └── validation.ts           # Shared validators and ValidationError
 │   ├── routes/health.ts            # GET /health
 │   ├── db/.gitkeep                 # Placeholder only
-│   ├── services/.gitkeep           # Placeholder only
-│   └── channels/.gitkeep           # Placeholder only
+│   ├── services/
+│   │   ├── types.ts                # Canonical SharedServices interface
+│   │   └── synthetic-demo.ts       # Existing in-memory listings/matching
+│   └── channels/
+│       ├── ussd/                   # flow.ts and webhook.ts
+│       └── whatsapp/               # flow.ts, webhook.ts, and client.ts
 └── tests/
+    ├── app-integration.test.ts
     ├── catalog.test.ts
     ├── health.test.ts
-    └── validation.test.ts
+    ├── synthetic-demo.test.ts
+    ├── ussd.test.ts
+    ├── validation.test.ts
+    └── whatsapp.test.ts
 ```
 
-**Planned additions:** listing/matching/price services under `src/services/`, JSON business routes under `src/routes/`, synthetic buyer/price fixtures, and `src/channels/ussd/` / `src/channels/whatsapp/`. Persistence files depend on the storage decision. API/channel integration tests and a redacted `evidence/` manifest are also planned; none of these additions exists yet.
+**Planned additions:** REST business routes and their error handling/tests, agreed persistence/initialization, optional synthetic price fixtures/lookup, and redacted provider/human evaluation evidence. A buyer fixture already exists inside `synthetic-demo.ts`; no database seed command or durable store exists.
 
 Never commit `.env`, `data/*.db`, raw phone numbers, participant recordings, or private research notes to a public repository. `evidence/` should contain only consented/redacted screenshots and non-identifying metrics.
 
@@ -165,7 +173,7 @@ Never commit `.env`, `data/*.db`, raw phone numbers, participant recordings, or 
 
 ### Existing foundation and local setup (Wellington + Fiifi)
 
-The repository already contains the foundation; use the checked-in configuration and lockfile. [README.md](README.md) documents installation and development. Database and channel work remains planned.
+The repository contains the foundation and local shared-channel integration; use the checked-in configuration and lockfile. [README.md](README.md) documents installation, startup, and synthetic callbacks. Database, REST API, and live-provider verification remain planned.
 
 - [x] Configure TypeScript for a Node.js server: ES modules, NodeNext resolution, and `.js` import specifiers (`tsconfig.json`, `tsconfig.build.json`).
 - [x] Add `dev`, `build`, `start`, `typecheck`, and `test` scripts to `package.json`; tests use Node's built-in test runner with Supertest.
@@ -192,29 +200,27 @@ npm test
 npm run build
 ```
 
-> `npm run dev`, `npm test`, `npm run typecheck`, and `npm run build` are implemented locally. `npm run db:seed` remains planned. No database or channel integration is implemented.
+> `npm run dev`, `npm test`, `npm run typecheck`, and `npm run build` are available. Normal startup supplies one shared synthetic backend to both adapters. `npm run db:seed` remains planned; database persistence is not implemented.
 
 ### Current and future environment configuration
 
-The existing `.env.example` contains only:
+The existing `.env.example` contains the port and empty Meta credential placeholders:
 
 ```dotenv
 PORT=3000
+META_VERIFY_TOKEN=
+META_APP_SECRET=
+META_ACCESS_TOKEN=
+META_PHONE_NUMBER_ID=
+META_API_VERSION=
 ```
 
-Future channel configuration is planned, not present or required for `/health`:
+The Meta values are required for real test-number integration, not automated tests. The following additional server/tunnel keys remain planning examples, not implemented configuration:
 
 ```dotenv
 NODE_ENV=development
 DATA_MODE=demo
 PUBLIC_BASE_URL=https://your-tunnel-host.example
-
-# Only required for real Meta test-number integration:
-META_VERIFY_TOKEN=replace_locally
-META_APP_SECRET=replace_locally
-META_ACCESS_TOKEN=replace_locally
-META_PHONE_NUMBER_ID=replace_locally
-META_API_VERSION=use_version_from_your_meta_dashboard
 
 # Africa's Talking USSD uses an inbound callback in the first phase.
 # Add Africa's Talking credentials only if using other APIs that require them.
@@ -228,14 +234,14 @@ Persistence configuration depends on the storage choice. If SQLite is selected l
 
 - [ ] Create/access an Africa's Talking account and open its **Sandbox**.
 - [ ] Create a **USSD channel/service code** in the sandbox.
-- [ ] Implement `POST /webhooks/ussd` accepting form-encoded values `sessionId`, `serviceCode`, `phoneNumber`, `text`.
+- [x] Implement `POST /webhooks/ussd` accepting form-encoded `sessionId`, `serviceCode`, `phoneNumber`, `text` — verified locally by `tests/ussd.test.ts` and `tests/app-integration.test.ts`; provider setup remains unverified.
 - [ ] Run the local server, then expose it via HTTPS, e.g. `ngrok http 3000`.
 - [ ] Set callback to `https://<your-tunnel>/webhooks/ussd` in the sandbox dashboard.
 - [ ] Use the **sandbox simulator** to test; do not describe sandbox testing as use on a physical basic handset.
-- [ ] Return **plain text** starting with `CON ` to continue the menu and `END ` to terminate.
+- [x] Return **plain text** starting with `CON ` to continue the menu and `END ` to terminate — callback tests pass.
 - [ ] Keep each response brief enough for a small phone display; handle unsupported input.
 
-**Planned local callback test, after the route exists:**
+**Available local synthetic callback, after normal startup:**
 
 ```bash
 curl -X POST http://localhost:3000/webhooks/ussd \
@@ -254,8 +260,8 @@ Africa's Talking documentation: <https://help.africastalking.com/en/articles/117
 - [ ] Obtain access to a **Meta developer app** with the WhatsApp Business Platform/API set up.
 - [ ] In its dashboard, find the **test number**, **phone number ID**, **current supported Graph API version**, and the access token.
 - [ ] Configure approved **test recipient numbers** as required by the current test setup.
-- [ ] Implement `GET /webhooks/whatsapp` to check `hub.mode` and the agreed `hub.verify_token`, and echo `hub.challenge` when valid.
-- [ ] Implement `POST /webhooks/whatsapp` to parse incoming messages, verify `X-Hub-Signature-256` using the **raw body** and app secret, deduplicate retries, and return HTTP 200 promptly.
+- [x] Implement `GET /webhooks/whatsapp` to check `hub.mode`/`hub.verify_token` and echo `hub.challenge` when valid — local verification tests pass.
+- [x] Implement `POST /webhooks/whatsapp` with raw-body signature verification, fast acknowledgment, and deduplicated conversation/listing updates — signed/tampered request tests and retry tests pass locally; live Meta integration remains unverified.
 - [ ] Send replies through `POST https://graph.facebook.com/{META_API_VERSION}/{META_PHONE_NUMBER_ID}/messages` using the bearer token.
 - [ ] In Meta's dashboard, register the public HTTPS webhook URL and subscribe to the appropriate WhatsApp message events.
 - [ ] Test with the configured test number; note test-account and messaging limitations.
@@ -286,7 +292,7 @@ Use the definitions in [API_CONTRACT.md, section 2](API_CONTRACT.md#2-canonical-
 - [x] Implement `getCatalog(): Promise<Catalog>` with the approved IDs/labels and independent returned copies in [src/domain/catalog.ts](src/domain/catalog.ts); verified by [tests/catalog.test.ts](tests/catalog.test.ts).
 - [x] Implement `validateCreateListingInput`, `validateBuyerSearchInput`, `validateMarketPriceQuery`, and `ValidationError` in [src/domain/validation.ts](src/domain/validation.ts); verified by [tests/validation.test.ts](tests/validation.test.ts).
 
-These validators accept domain objects with numeric quantities and return typed values or throw `ValidationError` with `code: "VALIDATION_ERROR"`, message `Request validation failed.`, and field details. Future routes/adapters must perform the contract's digit-only text conversion before calling them. Numeric strings are rejected at this domain boundary; HTTP parsing/error mapping is not implemented here.
+These validators accept domain objects with numeric quantities and return typed values or throw `ValidationError` with `code: "VALIDATION_ERROR"`, message `Request validation failed.`, and field details. Both adapters already parse quantity text before calling the shared service. Future REST routes must perform the contract's digit-only conversion and error mapping; numeric strings remain invalid at the domain boundary.
 
 | Entity | Required fields | Important notes |
 | --- | --- | --- |
@@ -298,6 +304,8 @@ These validators accept domain objects with numeric quantities and return typed 
 **Internal storage candidates, not approved API models:** conversation sessions may need an ID, channel, state, collected inputs, and update time; anonymous test events may need an ID, channel, step, timestamp, and pseudonymous session ID. Their schemas and storage remain undecided. The approved WhatsApp inactivity expiry is 15 minutes; message-ID retention and restart behavior still need implementation decisions. Keep raw phone numbers and participant identities out of public records and evidence.
 
 **Matching rule v1:** Validate input, then return active buyer requests with the same crop, exact county, and `input.quantityKg >= buyer.minQuantityKg`. Sort all results by ID ascending using ASCII string order. Searches are read-only and do not require a listing ID. A valid search with no qualifying requests returns an empty array. **County match is not actual travel distance**; never call it verified "nearby" matching. Prices do not affect matching.
+
+**Verified ordering:** The existing matcher now uses deterministic ASCII ordering for buyer IDs. `tests/synthetic-demo.test.ts` checks mixed-case/numbered IDs through the service using optional synthetic fixtures and confirms inactive/insufficient-quantity requests remain excluded. The default fixture, eligibility rules, validation, generated IDs, and timestamps are unchanged.
 
 **Validation:** Quantities and buyer minimums must be finite whole numbers from **1 through 10,000 kg inclusive**; decimals are rejected in both channels. Crop/county IDs must exactly match the catalog. Listing JSON uses a numeric quantity; query/channel text uses digit-only parsing before shared validation. Reject missing/extra fields and repeated/non-scalar query values. Unknown IDs return `400`; valid inputs with no matches return `200`. See contract section 3 for the complete rules. No names or exact addresses are needed.
 
@@ -319,9 +327,9 @@ A price fixture may use `pricePerKgKes: 55` **only when visibly marked as fabric
 
 ---
 
-## 6. Approved API contract v1 — implementation pending
+## 6. Approved API contract v1 — REST implementation pending
 
-**Source:** [API_CONTRACT.md](API_CONTRACT.md), approved November 16, 2026. JSON requests/responses for `/api/v1`; all success envelopes include `dataMode: "demo"`. Only `/health` currently exists. The USSD callback will return plain text; WhatsApp transport endpoints will use Meta's payloads separately from the shared API.
+**Source:** [API_CONTRACT.md](API_CONTRACT.md), approved November 16, 2026. REST `/api/v1` routes and their JSON envelopes remain unimplemented. `/health` and channel webhooks exist: USSD returns plain text, while WhatsApp uses signed Meta payloads and a separately configured sender. The local integration is synthetic and process-local.
 
 | Method + path | Input | Output | Owner |
 | --- | --- | --- | --- |
@@ -330,13 +338,13 @@ A price fixture may use `pricePerKgKes: 55` **only when visibly marked as fabric
 | `POST /api/v1/listings` | `{ cropId, countyId, quantityKg, sourceChannel }` | `201`, `{ listing: { id, ... }, dataMode: "demo" }` — planned | Wellington + Fiifi |
 | `GET /api/v1/buyer-requests?cropId=...&countyId=...&quantityKg=...` | validated query | `200`, `{ requests: [...], dataMode: "demo" }` — planned | Wellington + Fiifi |
 | `GET /api/v1/market-prices?cropId=...&countyId=...` | validated query | `200`, `{ prices: [...], dataMode: "demo" }` — optional, unimplemented | Wellington + Fiifi |
-| `POST /webhooks/ussd` | form-encoded AT callback | `CON ...` or `END ...` — planned | Samuel + Wellington |
-| `GET /webhooks/whatsapp` | Meta verification query | challenge or 403 — planned | Fiifi + Wellington |
-| `POST /webhooks/whatsapp` | Meta event | 200 after verified receipt; send response separately — planned | Fiifi + Wellington |
+| `POST /webhooks/ussd` | form-encoded AT callback | `CON ...` or `END ...` — implemented/tested locally | Samuel + Wellington |
+| `GET /webhooks/whatsapp` | Meta verification query | challenge or 403; 503 if unconfigured — implemented/tested locally | Fiifi + Wellington |
+| `POST /webhooks/whatsapp` | Meta event | verified acknowledgment and separate send — implemented/tested locally with simulated sender | Fiifi + Wellington |
 
 **Important architectural choice:** The adapters should call **shared service functions directly** in the same Node process. The `/api/v1` endpoints simply expose those services for tests/diagnostics. Do **not** make a USSD handler call its own server over HTTP; that adds failure points for no benefit.
 
-The approved service boundary is `getCatalog()`, `createListing(input)`, `findBuyerRequests(input)`, and `getMarketPrices(input)`, with the exact typed signatures in contract section 6. `getCatalog()` is implemented in `src/domain/catalog.ts`; listing creation, buyer matching, and price lookup remain unimplemented. Reusable validation is ready for those services. Future routes wrap domain values in the agreed JSON envelopes; adapters format the same values for their channel.
+The implemented `SharedServices` interface in [src/services/types.ts](src/services/types.ts) contains the adapters' three required operations: `getCatalog()`, `createListing(input)`, and `findBuyerRequests(input)`, using approved domain types. `createSyntheticDemoService()` implements it. `createApp()` creates one instance unless tests inject one through `services`, then passes that same object to both flows. Normal `src/index.ts` starts the exported app; `scripts/ussd-demo.ts` reuses that construction path on port 3001. The optional `getMarketPrices()` operation and all REST envelopes remain unimplemented.
 
 ### Example: creating a farmer listing
 
@@ -394,12 +402,13 @@ The approved service boundary is `getCatalog()`, `createListing(input)`, `findBu
 
 - [x] Agree on JSON shapes and field naming — team approval recorded November 16, 2026 in [API_CONTRACT.md](API_CONTRACT.md#10-team-approval-and-remaining-implementation-decisions).
 - [x] Put domain TypeScript types/validation into shared modules — `src/domain/types.ts`, `src/domain/catalog.ts`, and `src/domain/validation.ts`; catalog/validation unit tests, typecheck, and build pass.
-- [ ] Add at least one contract test using the same fixture through both channels.
+- [x] Add shared-fixture parity and HTTP integration tests through both channels — `tests/synthetic-demo.test.ts` and `tests/app-integration.test.ts`; 50 kg matches, 25 kg matches, and 10 kg returns no buyers on both channels.
+- [x] Use one canonical service interface and inject the same service instance into both adapters during normal startup — Node 24.22.3 typecheck, build, and integration tests pass.
 - [ ] Announce any API/schema change to Samuel and Fiifi **before merging**.
 
 ---
 
-## 7. Approved end-to-end user flows — unimplemented
+## 7. Approved user flows — implemented locally; live providers unverified
 
 Both channels collect **crop → county → quantity → buyer results**. Start at crop selection; no separate welcome/action menu or price-search branch is required. After valid input, create one listing for the task and search with the same crop/county/quantity. Listing POST has no idempotency key; channel retries must reuse recorded outcomes rather than create another listing.
 
@@ -416,12 +425,13 @@ text = "1*1*50"          -> END SYNTHETIC DEMO: buyer-demo-001, min 25 kg. Not a
 
 The Africa's Talking `text` parameter is a cumulative, `*`-separated path. Validate every step. Invalid input ends with a short explanation and request to restart; redial starts a new task. A valid zero-match flow ends with `END SYNTHETIC DEMO: No matching buyer requests for this quantity.` Unexpected failures end with a generic try-again message. The tiny fixture returns the complete buyer array; no pagination is required. If prices are included, show the labeled synthetic price after the result.
 
-- [ ] Crop, county, and quantity prompts with valid navigation
-- [ ] Crop/county/quantity validation
-- [ ] Shared matching service invoked
-- [ ] Correct `CON`/`END` and `text/plain` response
-- [ ] Invalid input, zero results, and errors
-- [ ] Unit tests for cumulative `text` and simulator screenshots
+- [x] Crop, county, and quantity prompts with valid navigation — local callback tests
+- [x] Crop/county/quantity validation — local callback tests
+- [x] Shared matching service invoked — application integration tests
+- [x] Correct `CON`/`END` and `text/plain` response — local callback tests
+- [x] Invalid input, zero results, errors, and retry behavior — local tests
+- [x] Unit tests for cumulative `text` — `tests/ussd.test.ts`
+- [ ] Africa's Talking simulator verification and redacted screenshots
 
 ### WhatsApp (Fiifi leads, Wellington helps)
 
@@ -442,17 +452,17 @@ Keep crop/county selections between messages. Invalid input repeats the current 
 
 **Shared retry requirement:** track processed WhatsApp message IDs and completed USSD session IDs so duplicates do not advance a step or create another listing. Reuse prior outcomes and retain the listing ID if matching fails after creation. Storage technology, deduplication retention, and behavior after restart remain undecided; do not claim durable exactly-once processing. Keep transport identifiers out of public models/evidence and avoid raw-phone logging.
 
-- [ ] Meta webhook verification
-- [ ] POST signature verification and fast acknowledgment
+- [x] Meta verification challenge handling — local HTTP tests; dashboard setup still unverified
+- [x] POST signature verification and fast acknowledgment — local signed/tampered HTTP tests
 - [ ] Outbound text-message request through Cloud API
-- [ ] Conversation state, 15-minute inactivity expiry, and reset/start commands
-- [ ] Invalid input, zero results, duplicate message handling
-- [ ] Automated flow tests with a mocked Meta client
+- [x] Conversation state, logical 15-minute inactivity expiry, and reset/start commands — existing flow implementation and tests; abandoned-session cleanup remains a limitation
+- [x] Invalid input, zero results, duplicate message handling — existing flow tests and shared application integration tests
+- [x] Automated flow and webhook tests with simulated outbound delivery
 - [ ] Test-number screenshots if accessible
 
 ### Shared parity check
 
-For `maize + kisumu + 50 kg`, **both channels** must return `buyer-demo-001` and a **SYNTHETIC DEMO — not a real buyer** warning. At 25 kg the buyer still matches; at 10 kg the valid search returns no matches. Listing IDs, timestamps, and `sourceChannel` can differ. These are expected outcomes awaiting implementation and testing, not recorded results.
+Local application integration tests verify `buyer-demo-001` and synthetic warnings for `maize + kisumu + 50 kg` through both callbacks. Both channels also match at 25 kg and return no buyers at 10 kg. Listing creation preserves the correct channel, generates unique IDs/timestamps, and retries do not create duplicate listings within the existing in-memory session behavior. These are automated synthetic engineering checks, not provider or participant results.
 
 ---
 
@@ -463,21 +473,21 @@ For `maize + kisumu + 50 kg`, **both channels** must return `buyer-demo-001` and
 - [x] **A1 — All:** Confirm one crop, county, core task, units, and demo/data disclaimers. **Completed design decision:** team approved [API_CONTRACT.md](API_CONTRACT.md) November 16, 2026. **Dependency:** none.
 - [x] **A2 — Wellington + Samuel:** Agree on entity fields, endpoint paths, matching rule, error shapes. **Completed design decision:** team approved [API_CONTRACT.md](API_CONTRACT.md) November 16, 2026. **Dependency:** A1.
 - [ ] **A3 — Wellington:** Publish baseline repo, dependencies, `.env.example`, and `/health`, with reproducible setup evidence. **Dependency:** none. **Partial:** foundation and historical local checks exist; base PR/teammate reproduction evidence remains unconfirmed here.
-- [ ] **A4 — Wellington + Fiifi:** Choose persistence, then create the required initialization, synthetic seed records, data access, and domain types. A SQL schema is conditional on the storage choice. **Partial:** shared model definitions, canonical catalog, and domain validators are implemented and verified; persistence, initialization, buyer/price seeds, and data access remain unimplemented. **Dependency:** A1–A2.
-- [ ] **A5 — Wellington:** Implement matching service and API/contract tests. **Dependency:** A4.
+- [ ] **A4 — Wellington + Fiifi:** Choose persistence, then create the required initialization, synthetic seed records, data access, and domain types. A SQL schema is conditional on the storage choice. **Partial:** shared models/catalog/validation and an in-memory buyer fixture/listing store exist; durable persistence, initialization/seed commands, and price data remain unimplemented. **Dependency:** A1–A2.
+- [ ] **A5 — Wellington:** Implement matching service and API/contract tests. **Partial:** the synthetic service, ASCII ordering, and channel/service integration tests pass; REST endpoints/tests remain open. **Dependency:** A4.
 
 ### Phase B — build independently against the locked contract
 
-- [ ] **B1 — Samuel (+ Wellington review):** USSD menu flow and callback, initially with fixture/mocked service. **Dependency:** A2; does *not* require A5 to be finished.
-- [ ] **B2 — Fiifi (+ Wellington review):** WhatsApp state machine and mocked Meta client, initially with fixture/mocked service. **Dependency:** A2; does *not* require live Meta setup.
+- [x] **B1 — Samuel (+ Wellington review):** USSD menu flow and callback implemented, now using the canonical shared service; local tests pass. **Dependency:** A2; provider setup remains separate.
+- [x] **B2 — Fiifi (+ Wellington review):** WhatsApp state machine, transport, and mocked-client tests implemented, now using the canonical shared service. **Dependency:** A2; live Meta setup remains separate.
 - [ ] **B3 — Wellington + Fiifi (optional):** If prices are included, add the approved `synthetic_demo` fixture and labels. KAMIS assessment is future work; real observations require a later contract extension. **Dependency:** A2; buyer search does not depend on this task.
 - [ ] **B4 — Amy + Samuel:** Draft moderated test tasks, consent/recruitment status, outcome sheet, evidence labels. **Dependency:** agreed user flow, not live channels.
 
 ### Phase C — connect and verify
 
-- [ ] **C1 — Wellington + Samuel:** Replace mocked USSD data with shared service; run callback and simulator tests. **Dependency:** A5 + B1.
-- [ ] **C2 — Wellington + Fiifi:** Replace mocked WhatsApp data with shared service; run test webhook/send flow, if credentials permit. **Dependency:** A5 + B2.
-- [ ] **C3 — Wellington:** Run parity tests, zero-match tests, invalid input tests; check privacy/data labels. **Dependency:** C1 and/or C2.
+- [ ] **C1 — Wellington + Samuel:** Connect USSD and verify callback/simulator behavior. **Partial:** shared service is wired during normal startup and callback tests pass; provider simulator verification remains open. **Dependency:** A5 + B1.
+- [ ] **C2 — Wellington + Fiifi:** Connect WhatsApp and verify webhook/send behavior. **Partial:** shared service, signed local webhooks, and simulated sends pass; live test-number delivery remains open. **Dependency:** A5 + B2.
+- [x] **C3 — Wellington:** Local parity, zero-match, invalid-input, listing/retry, and synthetic-label checks pass on Node 24.22.3. Listing models exclude transport identifiers; existing session retention limitations remain documented. **Dependency:** local C1/C2 wiring; no live-provider or human-evaluation claim.
 - [ ] **C4 — Samuel + Amy:** Run permitted moderated tests and clearly separate simulator, proxy, and real-farmer observations. **Dependency:** runnable flow(s) + course guidance where participants are involved.
 
 ### Phase D — Monday, November 16: Milestone 4
@@ -497,16 +507,16 @@ For `maize + kisumu + 50 kg`, **both channels** must return `buyer-demo-001` and
 **Engineering tests** (repeatable; test data only):
 
 - [x] `GET /health` returns 200 with `{"status":"ok"}` — automated check: `npm test` (`tests/health.test.ts`).
-- [ ] Valid listing creates a structured record.
-- [ ] `maize + kisumu + 50 kg` produces expected demo buyer IDs.
+- [x] Valid listing creates a structured in-memory record with generated ID/timestamp — `tests/synthetic-demo.test.ts`, `tests/app-integration.test.ts`.
+- [x] `maize + kisumu + 50 kg` produces `buyer-demo-001` through both local channel routes.
 - [ ] Unknown crop/county IDs produce `400` validation errors, not empty matches. Domain `ValidationError` behavior is unit-tested; HTTP status/error mapping remains unimplemented.
 - [ ] Valid catalog IDs with no qualifying buyers produce `200` and an empty `requests` array.
-- [ ] The buyer minimum of 25 kg matches at 25 kg and fails to match at 10 kg.
+- [x] The buyer minimum matches at 25 kg and produces no buyers at 10 kg through both channels.
 - [x] Domain validators reject missing, zero, negative, fractional, nonnumeric, non-finite, or above-10,000 quantities; valid boundaries 1 and 10,000 are accepted — `tests/validation.test.ts`.
-- [ ] USSD replies always start with `CON ` or `END ` and cover invalid navigation.
-- [ ] WhatsApp webhook verification rejects the wrong token.
-- [ ] WhatsApp POST rejects invalid signatures (when integrated) and deduplicates message IDs.
-- [ ] Both adapters call the **same** service for matching.
+- [x] USSD local callback tests verify `CON ` / `END `, invalid navigation, and retries.
+- [x] WhatsApp local verification rejects the wrong token.
+- [x] WhatsApp local POST tests reject invalid/tampered signatures; repeated message IDs do not duplicate listing/search operations.
+- [x] Both adapters call the **same** injected service instance for matching; default application wiring is also exercised.
 - [ ] Synthetic buyer warnings appear; optional prices use synthetic labels, `observedAt: null`, `sourceUrl: null`, `currency: "KES"`, and `unit: "kg"`.
 
 **Usability records** (Samuel + Amy): For each *permitted* session, record a pseudonymous test ID, actual channel/test type, task prompt, completion, time, errors, confusing menu steps, and perceived trust if asked. Distinguish: `sandbox_simulator`, `WhatsApp_test_number`, `proxy_tester`, or `farmer_participant` only when justified.
@@ -582,8 +592,10 @@ Contribution statement (1–2 factual sentences):
 | 2026-11-15 | Wellington | Local backend foundation: `src/app.ts`, `src/index.ts`, `src/routes/health.ts`; `npm test` (1 passed), `npm run typecheck`, `npm run build`, and compiled-server `/health` smoke check passed on Node 25.4.0 | Switch local runtime to documented Node 24 LTS; team contract decisions and publication/review pending | Review foundation; agree on the shared domain/API contract before database or adapter work |
 | 2026-11-16 | Team / Wellington | Team approval of [API_CONTRACT.md](API_CONTRACT.md); contract and plan reconciled as documentation only | Persistence technology, session storage/retention/restart choices, optional price inclusion, and live test setup remain open | Implement approved shared services/API and fixture-based channel flows in subsequent work; collect verified M4 evidence |
 | 2026-11-16 | Wellington | Shared models, canonical catalog, and domain validation in `src/domain/`; `npm test` (50 passed, including health), `npm run typecheck`, and `npm run build` passed on installed Node 25.4.0; no dependencies added | Persistence, listing/matching/price operations, business HTTP routes, and channel integrations remain unimplemented; project still targets Node 24 | Review shared models/validators; finish remaining A4 storage/fixture work before A5 matching/API implementation |
+| 2026-11-16 | Wellington, integrating Samuel/Fiifi's merged implementations | Canonical `SharedServices`, shared synthetic backend during normal startup, and removal of channel-specific service type workarounds. Node 24.22.3: `npm test` (66 passed), `npm run typecheck`, `npm run build`, and `git diff --check` pass | REST API, persistence/seed workflow, optional prices, live providers, and existing session/delivery/comparator limitations remain open | Review integration; implement REST contract in subsequent work and collect accurately labeled M4 evidence |
+| 2026-11-16 | Wellington | Review follow-ups: ASCII buyer sorting with multi-record regression; corrected USSD cache documentation and expiry regression. USSD runtime behavior is unchanged: cached replies do not refresh retention. Node 24.22.3: `npm test` (68 passed), typecheck, build, and diff whitespace checks pass | Previously documented session/delivery and live-provider limitations remain; no contract or architecture change | Review the two focused fixes |
 
-Historical entries retain the status and test environment recorded at the time. The contract-approval entry describes documentation only; the later shared-models entry records the new implementation and runtime checks.
+Historical entries retain the status and test environment recorded at the time. The latest integration entry records Node 24 checks; earlier Node 25 results are historical, not the current verification baseline.
 
 ### Definition of Done for an individual checklist item
 
@@ -594,7 +606,7 @@ Only tick a task if its **deliverable exists**, another teammate can **reproduce
 ## References and source boundaries
 
 **Project source (assignments, original timeline, roles, communication, and contribution plan):** `SokoLink_Milestone_3_Work_Plan.pdf`, pp. 1–3, supplied by the team.
-**Approved specification:** [API_CONTRACT.md](API_CONTRACT.md), team approval received November 16, 2026. The configured Node.js 24/TypeScript/Express foundation, shared models, catalog, and domain input validation exist. Listing creation, buyer matching, price lookup, business HTTP routes, and channel flows remain unimplemented. SQLite, other persistence choices, and internal session/event schemas are not approved selections. Repository/testing conventions and M4 reporting guidance do not establish participant permission or provider access.
+**Approved specification:** [API_CONTRACT.md](API_CONTRACT.md), team approval received November 16, 2026; unchanged by integration. The Node.js 24/TypeScript/Express app, canonical models/services, in-memory synthetic listing/matching, and local channel integration are implemented/tested. REST business routes, price lookup, database persistence, and live-provider verification remain open. SQLite, other persistence choices, and internal session/event schemas are not approved selections. Engineering tests do not establish participant permission, real demand, or provider access.
 
 **Provider/technical references:**
 
@@ -605,4 +617,4 @@ Only tick a task if its **deliverable exists**, another teammate can **reproduce
 5. WhatsApp Business policy (service window/templates): <https://whatsappbusiness.com/policy/>
 6. KAMIS public market portal for feasibility assessment: <https://kamis.kilimo.go.ke/>
 
-**Next action:** Choose the minimal persistence approach and implement **A4–A5** against the approved contract. Samuel and Fiifi can begin fixture-based adapters now that **A2** is complete. Continue collecting accurate Milestone 4 evidence; do not describe designed or simulated features as live integrations.
+**Next action:** Review the shared-service integration, agree on remaining data/session lifecycle choices, and implement the REST portion of **A5** in subsequent work. Continue provider setup and accurate Milestone 4 evidence collection; do not describe local synthetic tests as live integrations or participant results.

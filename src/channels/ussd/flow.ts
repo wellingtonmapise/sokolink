@@ -1,11 +1,6 @@
-import type { Catalog, SearchInput, WhatsAppServices } from "../whatsapp/flow.js";
+import type { BuyerSearchInput } from "../../domain/types.js";
+import type { SharedServices } from "../../services/types.js";
 
-// The shared backend is still pending; these types describe its approved boundary.
-export interface UssdServices {
-  getCatalog(): Promise<Catalog>;
-  createListing(input: SearchInput & { sourceChannel: "ussd" }): Promise<{ id: string }>;
-  findBuyerRequests: WhatsAppServices["findBuyerRequests"];
-}
 const invalid = "END Invalid input. Please redial to start again.";
 const failure = "END Something went wrong. Please try again.";
 const ttl = 15 * 60 * 1000;
@@ -15,7 +10,7 @@ type RecordState = { text: string; listingId?: string; reply?: string; updated: 
 export class UssdFlow {
   private sessions = new Map<string, RecordState>();
   private pending = new Map<string, Promise<string>>();
-  constructor(private services: UssdServices, private now: () => number = Date.now) {}
+  constructor(private services: SharedServices, private now: () => number = Date.now) {}
 
   async handle(sessionId: string, text: string): Promise<string> {
     const ongoing = this.pending.get(sessionId);
@@ -45,7 +40,7 @@ export class UssdFlow {
       if (parts.length === 2) return "CON Quantity in kg (whole number, 1-10000)?";
       const quantityKg = Number(parts[2]);
       if (!/^\d+$/.test(parts[2]) || !Number.isSafeInteger(quantityKg) || quantityKg < 1 || quantityKg > 10000) return invalid;
-      const input: SearchInput = { cropId: crop.id, countyId: county.id, quantityKg };
+      const input: BuyerSearchInput = { cropId: crop.id, countyId: county.id, quantityKg };
       const state = previous ?? { text, updated: now };
       this.sessions.set(sessionId, state);
       state.updated = now;
