@@ -4,13 +4,13 @@
 **Team:** Amy Oduor, Wellington Mapise, Samuel Tawiah, Fiifi Botchway
 **Version:** 0.2 (implementation plan aligned with the approved API contract)
 **Prepared:** November 15, 2026
-**Updated:** November 16, 2026
+**Updated:** November 17, 2026
 **API contract approved:** November 16, 2026 — [API_CONTRACT.md](API_CONTRACT.md)
 **Milestone 4 checkpoint:** Monday, November 16, 2026 — progress report and presentation
 
 > **How to use this file:** Track work and link its reviewed artifact or issue/PR next to each checkbox. Checked design tasks record approval; they do not imply runtime implementation. [API_CONTRACT.md](API_CONTRACT.md) is the source for API shapes and behavior. Keep this plan current when scope, ownership, or deadlines change.
 
-**Verified repository state:** Normal startup connects the REST API, USSD, and WhatsApp to one in-memory synthetic service for catalog retrieval, validated listing creation, and buyer matching. All three use the canonical `SharedServices` interface and approved domain models. `/health`, channel webhooks, and the three required REST routes (`catalog`, `listings`, `buyer-requests`) exist; market-price lookup and database persistence remain unimplemented. The suite passes 95 tests on Node 24.22.3, including REST contract/error handling, signed webhook/channel integration, ASCII buyer-ID ordering, and fixed USSD cache-expiry checks. Live provider connectivity, participant evidence, and durable session/storage behavior remain unverified. The approved API contract is unchanged.
+**Verified repository state:** Normal startup connects REST, USSD, and WhatsApp to one SQLite-backed `SharedServices` instance. Listing records survive connection, application, and process restarts; catalog values and synthetic buyer matching still use the existing shared logic. `/health`, channel webhooks, and the three required REST routes (`catalog`, `listings`, `buyer-requests`) exist. The suite passes 116 tests on Node 24.22.3, including isolated SQLite schema/storage, shared-interface integration, process restart, shutdown, and database-error checks. Market prices, live provider connectivity, participant evidence, and persistent session/deduplication state remain unimplemented or unverified. The approved API contract is unchanged.
 
 ---
 
@@ -18,7 +18,7 @@
 
 **Goal:** Prototype **one realistic farmer-to-buyer search task** for Kenyan smallholder farmers, accessible through (1) basic-phone **USSD** and (2) **WhatsApp**. Both channels will use **one shared backend and the same explicitly synthetic demo data**. The approved scenario is dry maize in Kisumu County, with English prompts and whole kilograms. The project also investigates access, usability, trust, and what low-bandwidth technology can and cannot solve.
 
-**Critical path:** The approved contract, in-memory synthetic service, required REST API, channel adapters, and local integration tests are implemented. Next: review the REST changes, agree on persistence/data lifecycle, verify provider setup, and capture labeled evidence for Milestone 4. Market prices remain optional.
+**Critical path:** The approved contract, required REST API, channel adapters, SQLite listing persistence, and local integration tests are implemented. Next: review persistence, agree on remaining retention/backup/session lifecycle decisions, verify provider setup, and capture labeled evidence for Milestone 4. Market prices remain optional.
 
 **Interviews and live KAMIS access do not block the demo.** Buyer search is the minimum; synthetic market prices are optional. Real market observations require a later contract extension. If research justifies changing the approved flow, record a team decision and design iteration.
 
@@ -79,7 +79,7 @@ The team approved [API_CONTRACT.md](API_CONTRACT.md) on **November 16, 2026**. F
 | Quantity | Whole **kg**, 1–10,000 inclusive; decimals rejected | **Approved** — team |
 | Matching | Active buyer, same crop, exact county, quantity at least the buyer minimum; IDs sorted ascending | **Approved** — team |
 | Application stack | **Node.js 24 + TypeScript + Express**, one application | **Existing foundation** — Wellington |
-| Persistence technology | Undecided; SQLite is a candidate, not an approved selection | **Open** — Wellington + Fiifi, Samuel on session needs |
+| Listing persistence technology | SQLite via `better-sqlite3`; only approved listing fields are stored | **Selected for implementation** — Wellington's November 17 request; session persistence remains deferred |
 | Demo data | `synthetic_demo` buyers; `dataMode: "demo"` on every `/api/v1` success envelope | **Approved** — team |
 | Prices | Optional synthetic extension; buyer search does not depend on prices | **Approved policy**; whether to include in this checkpoint remains open — all |
 | Language | **English** | **Approved** — team |
@@ -94,7 +94,7 @@ The team approved [API_CONTRACT.md](API_CONTRACT.md) on **November 16, 2026**. F
 
 ## 3. Architecture: one backend, two thin adapters
 
-**Architecture status:** `/health`, the three required REST routes, and both channel webhook routes are registered. The API router and adapters share one synthetic service instance per application. Durable storage and optional prices in the target below remain planned.
+**Architecture status:** `/health`, the three required REST routes, and both channel webhook routes are registered. Normal startup injects the same SQLite-backed service into the API router and both adapters. Listings persist; buyers remain synthetic code fixtures and session maps remain in memory. Optional prices remain planned.
 
 ```text
 USSD callback          WhatsApp webhook          /api/v1 JSON routes
@@ -106,13 +106,13 @@ USSD adapter           WhatsApp adapter                  |
               catalog | validation | listings | matching
                     optional synthetic prices
                               |
-                    Shared persistence layer
-                      technology undecided
+                     SQLite farmer_listings
+                    sessions remain in memory
 ```
 
 **Rule:** Channel code must not implement its own matching logic or maintain a separate list of buyers. Both channel adapters call the same service. This is what makes a USSD-versus-WhatsApp comparison meaningful.
 
-**Existing stack:** Node.js 24 is the configured target in `.nvmrc` and `package.json`; integration checks passed on Node 24.22.3. TypeScript uses ES modules/NodeNext resolution. Express and dotenv support the server; Node's test runner, Supertest, and `tsx` cover domain, service, channel, and HTTP integration behavior. `SharedServices` in `src/services/types.ts` uses the approved domain models. The synthetic service keeps listings/buyers in process memory; no database client has been selected or added.
+**Existing stack:** Node.js 24 is the configured target in `.nvmrc` and `package.json`; checks pass on Node 24.22.3. TypeScript uses ES modules/NodeNext resolution. Express and dotenv support the server; Node's test runner, Supertest, and `tsx` cover domain, service, channel, HTTP, and SQLite behavior. `better-sqlite3` 13.2.0 and its development-only TypeScript types are installed. `SharedServices` remains unchanged. SQLite writes use a storage callback in the existing synthetic service, so validation, generated IDs/timestamps, catalog retrieval, and matching have one implementation.
 
 ### Existing repository structure
 
@@ -131,6 +131,7 @@ sokolink/
 ├── src/
 │   ├── index.ts                    # Environment, port validation, listener
 │   ├── app.ts                      # Express app and route registration
+│   ├── server.ts                   # SQLite-backed startup and shutdown lifecycle
 │   ├── domain/
 │   │   ├── types.ts                # Approved shared model definitions
 │   │   ├── catalog.ts              # Canonical catalog and getCatalog()
@@ -138,10 +139,11 @@ sokolink/
 │   ├── routes/
 │   │   ├── health.ts              # GET /health
 │   │   └── api/                   # Catalog, listings, buyer search, JSON errors
-│   ├── db/.gitkeep                 # Placeholder only
+│   ├── db/database.ts              # Open database and initialize listing schema
 │   ├── services/
 │   │   ├── types.ts                # Canonical SharedServices interface
-│   │   └── synthetic-demo.ts       # Existing in-memory listings/matching
+│   │   ├── synthetic-demo.ts       # Shared demo logic; optional listing writer
+│   │   └── sqlite.ts               # Prepared SQLite insert using shared logic
 │   └── channels/
 │       ├── ussd/                   # flow.ts and webhook.ts
 │       └── whatsapp/               # flow.ts, webhook.ts, and client.ts
@@ -150,13 +152,14 @@ sokolink/
     ├── app-integration.test.ts
     ├── catalog.test.ts
     ├── health.test.ts
+    ├── sqlite.test.ts
     ├── synthetic-demo.test.ts
     ├── ussd.test.ts
     ├── validation.test.ts
     └── whatsapp.test.ts
 ```
 
-**Planned additions:** Agreed persistence/initialization, optional synthetic price fixtures/lookup, and redacted provider/human evaluation evidence. A buyer fixture already exists inside `synthetic-demo.ts`; no database seed command or durable store exists.
+**Planned additions:** Listing retention/backup and future schema-upgrade policy, optional synthetic price fixtures/lookup, and redacted provider/human evaluation evidence. The deterministic buyer fixture remains in `synthetic-demo.ts`; it is not a persisted or verified buyer record. No buyer/price seed command or session store has been added.
 
 Never commit `.env`, `data/*.db`, raw phone numbers, participant recordings, or private research notes to a public repository. `evidence/` should contain only consented/redacted screenshots and non-identifying metrics.
 
@@ -176,13 +179,13 @@ Never commit `.env`, `data/*.db`, raw phone numbers, participant recordings, or 
 
 ### Existing foundation and local setup (Wellington + Fiifi)
 
-The repository contains the foundation, required REST API, and local shared-channel integration; use the checked-in configuration and lockfile. [README.md](README.md) documents installation, startup, API examples, and synthetic callbacks. Database and live-provider verification remain planned.
+The repository contains the foundation, required REST API, SQLite listing persistence, and local shared-channel integration; use the checked-in configuration and lockfile. [README.md](README.md) documents database setup/configuration, inspection/reset commands, startup, API examples, and synthetic callbacks. Live-provider verification remains planned.
 
 - [x] Configure TypeScript for a Node.js server: ES modules, NodeNext resolution, and `.js` import specifiers (`tsconfig.json`, `tsconfig.build.json`).
 - [x] Add `dev`, `build`, `start`, `typecheck`, and `test` scripts to `package.json`; tests use Node's built-in test runner with Supertest.
-- [ ] Add `db:seed` after database initialization and seed code exists.
+- [ ] If buyers/prices are later persisted, agree on and implement their seed workflow. No `db:seed` command is required for the current code-based buyer fixture.
 - [x] Create `GET /health` that returns `{"status":"ok"}` (`src/routes/health.ts`, `tests/health.test.ts`).
-- [ ] Select persistence, then create the required initialization and deterministic synthetic seed workflow.
+- [x] Select SQLite and initialize the listing schema automatically and idempotently — `src/db/database.ts`, `src/services/sqlite.ts`, and `tests/sqlite.test.ts`. Buyer fixtures remain deterministic code data.
 - [x] Add `.env.example`, `.gitignore`, `README.md`, and a manual test command (`npm test`).
 - [ ] Record a base PR and one teammate's clone/install/start verification; verify seeding after that workflow exists. PR/reproduction evidence is not established by this checklist.
 
@@ -203,14 +206,15 @@ npm test
 npm run build
 ```
 
-> `npm run dev`, `npm test`, `npm run typecheck`, and `npm run build` are available. Normal startup supplies one shared synthetic backend to both adapters. `npm run db:seed` remains planned; database persistence is not implemented.
+> `npm run dev`, `npm test`, `npm run typecheck`, and `npm run build` are available. Normal startup supplies one SQLite-backed service to REST and both adapters. Database setup runs automatically; no seed command is needed for current synthetic buyers.
 
 ### Current and future environment configuration
 
-The existing `.env.example` contains the port and empty Meta credential placeholders:
+The existing `.env.example` contains the port, database path, and empty Meta credential placeholders:
 
 ```dotenv
 PORT=3000
+DATABASE_PATH=./data/sokolink.db
 META_VERIFY_TOKEN=
 META_APP_SECRET=
 META_ACCESS_TOKEN=
@@ -229,7 +233,7 @@ PUBLIC_BASE_URL=https://your-tunnel-host.example
 # Add Africa's Talking credentials only if using other APIs that require them.
 ```
 
-Persistence configuration depends on the storage choice. If SQLite is selected later, a path such as `DATABASE_PATH=./data/sokolink.db` may be added. Its inclusion here is not approval of SQLite. The approved API remains demo-only.
+`DATABASE_PATH` defaults to `./data/sokolink.db`, relative to the working directory; missing parent directories are created. An explicit `:memory:` path provides isolated temporary storage. The strict `farmer_listings` table contains only `id`, `cropId`, `countyId`, `quantityKg`, `sourceChannel`, and `createdAt`, with required fields, primary-key/catalog/channel/quantity constraints, and a `createdAt` index. Initialization uses a transaction and `IF NOT EXISTS`; it does not migrate an incompatible existing schema. File connections use WAL and full synchronization. Runtime shutdown closes the HTTP server before its database; tests own and close their isolated connections. Existing `.gitignore` patterns cover database, WAL, and SHM files. See README for inspection and reset commands. The API remains demo-only: persisted listings do not make synthetic buyers real or session state durable.
 
 **Security:** `.env.example` is safe to commit because it holds placeholders; `.env` is not. Disable/test-restrict diagnostic endpoints when publishing a public tunnel.
 
@@ -332,7 +336,7 @@ A price fixture may use `pricePerKgKes: 55` **only when visibly marked as fabric
 
 ## 6. Approved API contract v1 — required REST routes implemented
 
-**Source:** [API_CONTRACT.md](API_CONTRACT.md), approved November 16, 2026. The three required REST `/api/v1` routes and their JSON envelopes are implemented and HTTP-tested in `tests/api.test.ts`; optional market prices remain unimplemented. `/health` and channel webhooks exist: USSD returns plain text, while WhatsApp uses signed Meta payloads and a separately configured sender. The local integration is synthetic and process-local.
+**Source:** [API_CONTRACT.md](API_CONTRACT.md), approved November 16, 2026. The three required REST `/api/v1` routes and their JSON envelopes are implemented and HTTP-tested in `tests/api.test.ts`; optional market prices remain unimplemented. `/health` and channel webhooks exist: USSD returns plain text, while WhatsApp uses signed Meta payloads and a separately configured sender. Buyer results remain synthetic; listings are persisted, while channel state remains process-local.
 
 | Method + path | Input | Output | Owner |
 | --- | --- | --- | --- |
@@ -347,7 +351,7 @@ A price fixture may use `pricePerKgKes: 55` **only when visibly marked as fabric
 
 **Important architectural choice:** The adapters should call **shared service functions directly** in the same Node process. The `/api/v1` endpoints simply expose those services for tests/diagnostics. Do **not** make a USSD handler call its own server over HTTP; that adds failure points for no benefit.
 
-The implemented `SharedServices` interface in [src/services/types.ts](src/services/types.ts) contains the three required operations: `getCatalog()`, `createListing(input)`, and `findBuyerRequests(input)`, using approved domain types. `createSyntheticDemoService()` implements it. `createApp()` creates one instance unless tests inject one through `services`, then passes that same object to the API router and both flows. Normal `src/index.ts` starts the exported app; `scripts/ussd-demo.ts` reuses that construction path on port 3001. The optional `getMarketPrices()` operation remains unimplemented. API JSON parsing is scoped to listing POSTs, preserving WhatsApp raw-body signature checking.
+The unchanged `SharedServices` interface in [src/services/types.ts](src/services/types.ts) contains `getCatalog()`, `createListing(input)`, and `findBuyerRequests(input)`, using approved domain types. Normal `src/index.ts` and `scripts/ussd-demo.ts` call `startServer()`, which opens SQLite and injects one `createSqliteService()` instance through `createApp({ services })` into the API router and both flows. The SQLite implementation supplies a prepared-insert callback to `createSyntheticDemoService()`; matching and validation remain shared. Importing `app.ts` opens no database; `createApp()` retains an in-memory default for isolated tests. Direct database callers own cleanup. `getMarketPrices()` remains unimplemented. API JSON parsing is still scoped to listing POSTs, preserving WhatsApp raw-body signature checking.
 
 ### Example: creating a farmer listing
 
@@ -454,7 +458,7 @@ Bot: SYNTHETIC DEMO: buyer-demo-001, minimum 25 kg. Not a real buyer.
 
 Keep crop/county selections between messages. Invalid input repeats the current prompt. `reset` or `start` clears the task; a greeting after completion starts again. After 15 minutes of inactivity, explain expiry and restart at crop selection. Valid searches with no buyers use the same zero-match meaning as USSD. Parse text events safely and ignore unrelated status callbacks. Call the same `createListing()` and `findBuyerRequests()` services as USSD.
 
-**Shared retry requirement:** track processed WhatsApp message IDs and completed USSD session IDs so duplicates do not advance a step or create another listing. Reuse prior outcomes and retain the listing ID if matching fails after creation. Storage technology, deduplication retention, and behavior after restart remain undecided; do not claim durable exactly-once processing. Keep transport identifiers out of public models/evidence and avoid raw-phone logging.
+**Shared retry requirement:** track processed WhatsApp message IDs and completed USSD session IDs so duplicates do not advance a step or create another listing. Reuse prior outcomes and retain the listing ID if matching fails after creation. Session storage and deduplication retention remain future decisions; current process-local retry protection is lost on restart even though listing rows persist. Do not claim durable exactly-once processing. Keep transport identifiers out of public models/evidence and avoid raw-phone logging.
 
 - [x] Meta verification challenge handling — local HTTP tests; dashboard setup still unverified
 - [x] POST signature verification and fast acknowledgment — local signed/tampered HTTP tests
@@ -477,8 +481,8 @@ Local application integration tests verify `buyer-demo-001` and synthetic warnin
 - [x] **A1 — All:** Confirm one crop, county, core task, units, and demo/data disclaimers. **Completed design decision:** team approved [API_CONTRACT.md](API_CONTRACT.md) November 16, 2026. **Dependency:** none.
 - [x] **A2 — Wellington + Samuel:** Agree on entity fields, endpoint paths, matching rule, error shapes. **Completed design decision:** team approved [API_CONTRACT.md](API_CONTRACT.md) November 16, 2026. **Dependency:** A1.
 - [ ] **A3 — Wellington:** Publish baseline repo, dependencies, `.env.example`, and `/health`, with reproducible setup evidence. **Dependency:** none. **Partial:** foundation and historical local checks exist; base PR/teammate reproduction evidence remains unconfirmed here.
-- [ ] **A4 — Wellington + Fiifi:** Choose persistence, then create the required initialization, synthetic seed records, data access, and domain types. A SQL schema is conditional on the storage choice. **Partial:** shared models/catalog/validation and an in-memory buyer fixture/listing store exist; durable persistence, initialization/seed commands, and price data remain unimplemented. **Dependency:** A1–A2.
-- [x] **A5 — Wellington:** Implement matching service and API/contract tests. The existing synthetic service, ASCII ordering, three required REST routes, and service/channel/HTTP integration tests pass on Node 24.22.3 — `src/routes/api/`, `tests/api.test.ts`, `tests/app-integration.test.ts`, and `tests/synthetic-demo.test.ts`. **Dependency:** A4 model/fixture subset; durable storage remains separate and incomplete in A4.
+- [ ] **A4 — Wellington + Fiifi:** Persistence/data setup. **Completed subset:** SQLite selection, transactional/idempotent listing schema initialization, prepared inserts, generated IDs/timestamps, connection lifecycle, and restart/error tests; shared models/catalog/validation and deterministic buyer code fixtures remain in place. **Deferred broader work:** buyer/price seed storage and optional price data; session persistence is outside this change. No separate seed command or migration framework was introduced. **Dependency:** A1–A2.
+- [x] **A5 — Wellington:** Implement matching service and API/contract tests. The existing synthetic service, ASCII ordering, three required REST routes, and service/channel/HTTP integration tests pass on Node 24.22.3 — `src/routes/api/`, `tests/api.test.ts`, `tests/app-integration.test.ts`, and `tests/synthetic-demo.test.ts`. **Dependency:** A4 model/fixture subset; SQLite farmer-listing persistence is implemented. Session/deduplication persistence, backups, schema migrations, and optional buyer/price seed storage remain deferred; they are not completed by listing persistence.
 
 ### Phase B — build independently against the locked contract
 
@@ -511,7 +515,9 @@ Local application integration tests verify `buyer-demo-001` and synthetic warnin
 **Engineering tests** (repeatable; test data only):
 
 - [x] `GET /health` returns 200 with `{"status":"ok"}` — automated check: `npm test` (`tests/health.test.ts`).
-- [x] Valid listing creates a structured in-memory record with generated ID/timestamp — `tests/synthetic-demo.test.ts`, `tests/app-integration.test.ts`.
+- [x] Valid listing creates a structured record with generated ID/timestamp in memory or SQLite — `tests/synthetic-demo.test.ts`, `tests/sqlite.test.ts`, `tests/app-integration.test.ts`.
+- [x] SQLite schema initialization is repeatable; constraints reject invalid rows, listings survive connection/application/process restarts, and database errors use generic HTTP failures — `tests/sqlite.test.ts`.
+- [x] REST, USSD, and WhatsApp share one injected SQLite-backed service; tests inspect the three persisted listing rows and preserve retry/deduplication assertions — `tests/app-integration.test.ts`.
 - [x] `maize + kisumu + 50 kg` produces `buyer-demo-001` through both local channel routes.
 - [x] Unknown crop/county IDs produce `400` validation errors, not empty matches — `tests/api.test.ts` verifies HTTP status and structured field details.
 - [x] Valid catalog IDs with no qualifying buyers produce `200` and an empty `requests` array — `tests/api.test.ts` and REST/channel parity checks in `tests/app-integration.test.ts`.
@@ -600,6 +606,7 @@ Contribution statement (1–2 factual sentences):
 | 2026-11-16 | Wellington, integrating Samuel/Fiifi's merged implementations | Canonical `SharedServices`, shared synthetic backend during normal startup, and removal of channel-specific service type workarounds. Node 24.22.3: `npm test` (66 passed), `npm run typecheck`, `npm run build`, and `git diff --check` pass | REST API, persistence/seed workflow, optional prices, live providers, and existing session/delivery/comparator limitations remain open | Review integration; implement REST contract in subsequent work and collect accurately labeled M4 evidence |
 | 2026-11-16 | Wellington | Review follow-ups: ASCII buyer sorting with multi-record regression; corrected USSD cache documentation and expiry regression. USSD runtime behavior is unchanged: cached replies do not refresh retention. Node 24.22.3: `npm test` (68 passed), typecheck, build, and diff whitespace checks pass | Previously documented session/delivery and live-provider limitations remain; no contract or architecture change | Review the two focused fixes |
 | 2026-11-16 | Wellington | Required REST catalog/listing/buyer-request routes reuse the shared service and validators; HTTP errors and REST/channel parity are tested. Node 24.22.3: `npm test` (88 passed), `npm run typecheck`, `npm run build`, and `git diff --check` pass; no dependencies or contract changes | In-memory data only; persistence, optional prices, live providers, and human evaluation remain open | Review `feat/api-routes`; coordinate provider verification and remaining lifecycle decisions |
+| 2026-11-17 | Wellington | SQLite listing persistence using `better-sqlite3`, automatic schema/configuration, prepared writes through existing shared logic, and startup/shutdown lifecycle. Node 24.22.3: `npm test` (114 passed), `npm run typecheck`, `npm run build`, and `git diff --check` pass, including separate-process restart and SIGTERM checks | Sessions/deduplication remain in memory; buyers remain synthetic code fixtures; prices, backup/retention/schema-upgrade policy, and live-provider verification remain open | Review `feat/sqlite-persistence`; coordinate remaining lifecycle choices and accurately labeled M4 evidence |
 
 Historical entries retain the status and test environment recorded at the time. The latest integration entry records Node 24 checks; earlier Node 25 results are historical, not the current verification baseline.
 
@@ -612,7 +619,7 @@ Only tick a task if its **deliverable exists**, another teammate can **reproduce
 ## References and source boundaries
 
 **Project source (assignments, original timeline, roles, communication, and contribution plan):** `SokoLink_Milestone_3_Work_Plan.pdf`, pp. 1–3, supplied by the team.
-**Approved specification:** [API_CONTRACT.md](API_CONTRACT.md), team approval received November 16, 2026; unchanged by integration. The Node.js 24/TypeScript/Express app, canonical models/services, in-memory synthetic listing/matching, required REST routes, and local channel integration are implemented/tested. Price lookup, database persistence, and live-provider verification remain open. SQLite, other persistence choices, and internal session/event schemas are not approved selections. Engineering tests do not establish participant permission, real demand, or provider access.
+**Approved specification:** [API_CONTRACT.md](API_CONTRACT.md), team approval received November 16, 2026; unchanged by this work. The Node.js 24/TypeScript/Express app, canonical models/services, required REST routes, SQLite listing persistence, and local channel integration are implemented/tested. Wellington's November 17 implementation request selected SQLite for listings, superseding the contract's historical storage-choice deferral without altering its models or wire behavior. Buyers remain synthetic; optional price lookup, persistent session/event schemas, and live-provider verification remain open. Engineering tests do not establish participant permission, real demand, or provider access.
 
 **Provider/technical references:**
 
@@ -623,4 +630,4 @@ Only tick a task if its **deliverable exists**, another teammate can **reproduce
 5. WhatsApp Business policy (service window/templates): <https://whatsappbusiness.com/policy/>
 6. KAMIS public market portal for feasibility assessment: <https://kamis.kilimo.go.ke/>
 
-**Next action:** Review the REST implementation, agree on remaining data/session lifecycle choices, and continue provider setup and accurate Milestone 4 evidence collection. Optional prices remain a separate decision; do not describe local synthetic tests as live integrations or participant results.
+**Next action:** Review SQLite persistence, agree on listing retention/backup and remaining session lifecycle choices, and continue provider setup and accurate Milestone 4 evidence collection. Optional prices remain separate; do not describe local synthetic tests as live integrations or participant results.

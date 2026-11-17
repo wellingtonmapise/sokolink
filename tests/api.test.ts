@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import request from "supertest";
-import { app, createApp } from "../src/app.js";
+import { createApp } from "../src/app.js";
 import { getCatalog } from "../src/domain/catalog.js";
 import type { BuyerRequest } from "../src/domain/types.js";
 import { ValidationError } from "../src/domain/validation.js";
@@ -10,6 +10,7 @@ import type { SharedServices } from "../src/services/types.js";
 
 const listingInput = { cropId: "maize", countyId: "kisumu", quantityKg: 50, sourceChannel: "ussd" };
 const searchQuery = { cropId: "maize", countyId: "kisumu", quantityKg: "50" };
+const app = createApp();
 
 function validationBody(field: string, message: string) {
   return { error: { code: "VALIDATION_ERROR", message: "Request validation failed.", details: [{ field, message }] } };
