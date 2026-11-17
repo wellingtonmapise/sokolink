@@ -61,7 +61,7 @@ for (const { quantityKg, expectedIds } of [
   { quantityKg: 25, expectedIds: ["buyer-demo-001"] },
   { quantityKg: 10, expectedIds: [] },
 ]) {
-  test(`default application services give both channels identical results for ${quantityKg} kg`, { timeout: 5000 }, async () => {
+  test(`default application services give REST and both channels identical results for ${quantityKg} kg`, { timeout: 5000 }, async () => {
     const { application, sendWhatsApp } = webhookHarness();
     const ussdCrop = await callback(application, "");
     assert.match(ussdCrop.text, /Dry maize/);
@@ -74,6 +74,10 @@ for (const { quantityKg, expectedIds } of [
 
     const ussdResult = await callback(application, `1*1*${quantityKg}`);
     const whatsappResult = await sendWhatsApp("quantity", String(quantityKg));
+    const apiResult = await request(application).get("/api/v1/buyer-requests")
+      .query({ cropId: "maize", countyId: "kisumu", quantityKg: String(quantityKg) }).expect(200);
+    assert.deepEqual(apiResult.body.requests.map((buyer: BuyerRequest) => buyer.id), expectedIds);
+    assert.equal(apiResult.body.dataMode, "demo");
     for (const reply of [ussdResult.text, whatsappResult]) {
       assert.match(reply, /SYNTHETIC DEMO/);
       assert.deepEqual(reply.match(/buyer-demo-\d+/g) ?? [], expectedIds);
@@ -82,7 +86,7 @@ for (const { quantityKg, expectedIds } of [
   });
 }
 
-test("one injected canonical service handles both channels, invalid input, and retries", { timeout: 5000 }, async () => {
+test("one injected canonical service handles REST, both channels, invalid input, and retries", { timeout: 5000 }, async () => {
   const backend = createSyntheticDemoService();
   const catalogs: Catalog[] = [];
   const listings: FarmerListing[] = [];
@@ -111,6 +115,9 @@ test("one injected canonical service handles both channels, invalid input, and r
   await sendWhatsApp("crop", "1");
   await sendWhatsApp("county", "1");
   assert.match(await sendWhatsApp("invalid-quantity", "0"), /Invalid quantity/);
+  await request(application).post("/api/v1/listings").send({
+    cropId: "maize", countyId: "kisumu", quantityKg: 0, sourceChannel: "ussd",
+  }).expect(400);
   assert.equal(listings.length, 0);
 
   const ussdReply = (await callback(application, "1*1*50")).text;
@@ -121,11 +128,23 @@ test("one injected canonical service handles both channels, invalid input, and r
   assert.deepEqual(matches[0], matches[1]);
   assert.deepEqual(matches[0].map((buyer) => buyer.id), ["buyer-demo-001"]);
   const expectedCatalog = await backend.getCatalog();
+  const catalogResponse = await request(application).get("/api/v1/catalog").expect(200);
+  assert.deepEqual(catalogResponse.body, { ...expectedCatalog, dataMode: "demo" });
+  const listingResponse = await request(application).post("/api/v1/listings").send({
+    cropId: "maize", countyId: "kisumu", quantityKg: 50, sourceChannel: "whatsapp",
+  }).expect(201);
+  assert.deepEqual(listingResponse.body, { listing: listings[2], dataMode: "demo" });
+  assert.equal(listings.length, 3);
+  assert.equal(new Set(listings.map((listing) => listing.id)).size, 3);
+  const searchResponse = await request(application).get("/api/v1/buyer-requests")
+    .query({ cropId: "maize", countyId: "kisumu", quantityKg: "50" }).expect(200);
+  assert.deepEqual(searchResponse.body, { requests: matches[0], dataMode: "demo" });
+  assert.deepEqual(matches[2], matches[0]);
   assert.ok(catalogs.length > 0);
   for (const catalog of catalogs) assert.deepEqual(catalog, expectedCatalog);
 
   assert.equal((await callback(application, "1*1*50")).text, ussdReply);
   assert.equal(await sendWhatsApp("quantity", "50"), whatsappReply);
-  assert.equal(listings.length, 2);
-  assert.equal(matches.length, 2);
+  assert.equal(listings.length, 3);
+  assert.equal(matches.length, 3);
 });

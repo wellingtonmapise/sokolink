@@ -2,11 +2,11 @@
 
 Low-bandwidth buyer discovery platform for Kenyan smallholder farmers.
 
-The application provides `GET /health` and USSD/WhatsApp adapters backed by one
-shared synthetic catalog, listing, and buyer-search service during normal startup.
+The application provides `GET /health`, three REST endpoints, and USSD/WhatsApp
+adapters backed by one shared catalog, listing, and buyer-search service during normal startup.
 All buyer data are demonstration data, not real or verified buyers. Listings and
-sessions exist only in memory. Database storage, REST `/api/v1` endpoints, and
-market-price functionality remain unimplemented.
+sessions exist only in memory. Database storage and market-price functionality
+remain unimplemented.
 
 ## Requirements
 
@@ -55,6 +55,85 @@ Expected response:
 {"status":"ok"}
 ```
 
+## REST API demo
+
+Start the local server with `npm run dev` as above. The approved
+[API contract](API_CONTRACT.md) defines these implemented routes:
+
+| Method and path | Input | Success |
+| --- | --- | --- |
+| `GET /api/v1/catalog` | None | `200`, canonical catalog |
+| `POST /api/v1/listings` | JSON listing input | `201`, created listing |
+| `GET /api/v1/buyer-requests` | `cropId`, `countyId`, `quantityKg` query fields | `200`, matching requests |
+
+**SYNTHETIC DEMO:** Buyer records are fabricated and do not establish real demand
+or verified buyers. All successful API responses include `dataMode: "demo"`.
+Listings and channel sessions are in memory and disappear on restart; separate
+processes do not share them. Creating a listing does not contact a buyer or place
+an order. Repeating a listing POST can create another listing.
+
+Retrieve the catalog:
+
+```bash
+curl http://localhost:3000/api/v1/catalog
+```
+
+Response (`200`):
+
+```json
+{"crops":[{"id":"maize","label":"Dry maize"}],"counties":[{"id":"kisumu","label":"Kisumu County"}],"dataMode":"demo"}
+```
+
+Create a listing with the four required fields. Quantity must be a JSON number;
+`sourceChannel` must be `ussd` or `whatsapp`. IDs/timestamps and other extra fields
+are rejected.
+
+```bash
+curl -i http://localhost:3000/api/v1/listings \
+  -H 'Content-Type: application/json' \
+  -d '{"cropId":"maize","countyId":"kisumu","quantityKg":50,"sourceChannel":"ussd"}'
+```
+
+Response (`201`); the server-generated ID and timestamp below are illustrative:
+
+```json
+{"listing":{"cropId":"maize","countyId":"kisumu","quantityKg":50,"sourceChannel":"ussd","id":"c4afef69-1c86-45bc-af5b-82e17c2047a7","createdAt":"2026-11-16T12:00:00.000Z"},"dataMode":"demo"}
+```
+
+Search active buyer requests by exact crop/county and inclusive minimum quantity:
+
+```bash
+curl 'http://localhost:3000/api/v1/buyer-requests?cropId=maize&countyId=kisumu&quantityKg=50'
+```
+
+Response (`200`) using the current synthetic fixture:
+
+```json
+{"requests":[{"id":"buyer-demo-001","cropId":"maize","countyId":"kisumu","minQuantityKg":25,"displayName":"Synthetic demo buyer","status":"active","sourceType":"synthetic_demo"}],"dataMode":"demo"}
+```
+
+The same request with `quantityKg=10` succeeds (`200`) with
+`{"requests":[],"dataMode":"demo"}`. Unknown IDs return validation errors:
+
+```bash
+curl -i 'http://localhost:3000/api/v1/buyer-requests?cropId=beans&countyId=kisumu&quantityKg=50'
+```
+
+Response (`400`):
+
+```json
+{"error":{"code":"VALIDATION_ERROR","message":"Request validation failed.","details":[{"field":"cropId","message":"Unknown cropId. Use the catalog."}]}}
+```
+
+Quantities are whole kilograms from 1 through 10,000. Query quantities must be
+digit-only strings; signs, decimals, exponents, and partial values are rejected.
+Missing, extra, and repeated query fields are rejected; GET requests accept no
+body. Malformed JSON returns `400` / `INVALID_JSON`; unknown API routes return
+`404` / `NOT_FOUND`; unexpected service failures return a generic
+`500` / `INTERNAL_ERROR`. Error envelopes follow contract section 5.
+`/api/v1/buyers/search` is not an alias. The optional market-price endpoint is
+not implemented.
+
 ## Verify and build
 
 ```bash
@@ -79,6 +158,7 @@ src/
   index.ts           Environment loading, port validation, and server listener
   domain/            Approved models, canonical catalog, and validation
   routes/health.ts   GET /health
+  routes/api/        Catalog, listings, buyer search, and API error handling
   services/          SharedServices interface and in-memory synthetic service
   db/                Reserved for database code
   channels/          USSD and WhatsApp adapters
@@ -86,9 +166,11 @@ tests/
   *.test.ts          Domain, service, channel, and application integration tests
 ```
 
-`createApp()` creates one synthetic service instance and passes it to both channel
-flows. `src/index.ts` starts the exported application. Tests can inject one
-`services: SharedServices` object for both adapters and a mock WhatsApp `sender`.
+`createApp()` creates one synthetic service instance and passes that same object
+to the API router and both channel flows. `src/index.ts` starts the exported
+application. Tests can inject one `services: SharedServices` object for all three
+interfaces and a mock WhatsApp `sender`. JSON parsing is scoped to listing POSTs;
+WhatsApp signature verification still receives its raw request body.
 The interface is defined in `src/services/types.ts` using the approved domain models.
 Separate application instances/processes have separate in-memory data. This is a
 local demonstration with no persistence or production-readiness guarantee.

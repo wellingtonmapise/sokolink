@@ -2,6 +2,7 @@ import express from "express";
 import { UssdFlow } from "./channels/ussd/flow.js";
 import { ussdRouter } from "./channels/ussd/webhook.js";
 import { healthRouter } from "./routes/health.js";
+import { apiRouter } from "./routes/api/index.js";
 import { whatsappRouter } from "./channels/whatsapp/webhook.js";
 import { WhatsAppFlow } from "./channels/whatsapp/flow.js";
 import { CloudApiClient, type WhatsAppSender } from "./channels/whatsapp/client.js";
@@ -22,6 +23,7 @@ export function createApp(options: {
     apiVersion: process.env.META_API_VERSION ?? "",
   });
   app.use(healthRouter);
+  app.use("/api/v1", apiRouter(services));
   app.use(ussdRouter(new UssdFlow(services)));
   app.use(whatsappRouter({
     verifyToken: options.verifyToken ?? process.env.META_VERIFY_TOKEN,
