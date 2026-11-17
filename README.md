@@ -155,3 +155,9 @@ curl -X POST http://127.0.0.1:3001/webhooks/ussd \
 Use `text=` for the first screen, `1` for the second, and `1*1` for the
 quantity prompt. Use a new session ID for a different completed attempt. The
 fixtures are isolated to this local demo and are not a shared backend.
+
+The local demo injects the same in-memory synthetic service into both channel
+adapters. Its listing records and buyer fixture exist only in memory and disappear
+on restart. The normal server still requires shared services to be configured; it
+does not expose this demo service by default. This does not implement the shared
+HTTP API, durable storage, an Africa's Talking sandbox, or real buyers.
