@@ -211,13 +211,38 @@ npm run build
 npm start
 ```
 
-`npm test` uses Node's built-in test runner and Supertest for domain, service,
-channel, and HTTP integration checks, including signed WhatsApp requests with a
-simulated sender. SQLite tests use `:memory:` or temporary files, including fresh
-processes for restart/shutdown checks; they never open the developer's local
-database. Tests do not require provider credentials or start the development
-listener. Type checking includes source and tests; the build writes only
-application code to `dist/`.
+`npm test` uses Node's built-in test runner and Supertest. Complete REST, USSD,
+and signed WhatsApp journeys at 50, 25, and 10 kg use one explicitly injected
+SQLite service and an isolated temporary file per test. Tests inspect stored rows
+before completion, after invalid input, after successful creation, and after
+duplicate deliveries. They check canonical choices, generated IDs/timestamps,
+buyer-ID parity, zero matches, and synthetic warnings.
+
+Additional checks cover concurrent duplicate callbacks/message IDs, search failure
+after commit, actual SQLite write failures and recovery, interrupted/reset tasks,
+independent users, controlled-clock expiry, and application reconstruction.
+A fresh Node process reopens records originally created through all three
+interfaces. Existing startup/shutdown and repeated-signal tests remain in place.
+Sessions and deduplication state are expected to start fresh after reconstruction;
+committed listing rows remain. Repeating a REST listing POST still creates a new
+record, as specified by the contract.
+
+The WhatsApp test sender queues replies by recipient with bounded waits. An HTTP
+200 acknowledges receipt; tests wait for the simulated reply before asserting
+processing results. No live messages are sent. Tests need no provider credentials,
+use only `:memory:` or temporary SQLite files, clean up their connections/files,
+and never open the developer's local database. They use local test listeners
+rather than the development server.
+
+To run just the application and persistence integration suites:
+
+```bash
+node --import tsx --test tests/app-integration.test.ts tests/sqlite.test.ts
+```
+
+These are synthetic local engineering checks, not evidence of provider delivery,
+real buyers, or farmer usability. Type checking includes source and tests; the
+build writes only application code to `dist/`.
 `npm start` runs the compiled application and reads `.env`.
 
 ## Structure
@@ -235,6 +260,7 @@ src/
   channels/          USSD and WhatsApp adapters
 tests/
   *.test.ts          Domain, service, channel, and application integration tests
+  helpers/           Temporary SQLite fixtures, signed callbacks, and queued mock replies
 ```
 
 `src/index.ts` and `scripts/ussd-demo.ts` use `startServer()` to open SQLite and

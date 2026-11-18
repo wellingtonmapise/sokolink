@@ -1,12 +1,10 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { request as httpRequest, type Server } from "node:http";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test, type TestContext } from "node:test";
-import type Database from "better-sqlite3";
+import { test } from "node:test";
 import request from "supertest";
 import { createApp } from "../src/app.js";
 import { initializeDatabase, openDatabase } from "../src/db/database.js";
@@ -15,26 +13,9 @@ import type { BuyerRequest, CreateListingInput, FarmerListing } from "../src/dom
 import { ValidationError } from "../src/domain/validation.js";
 import { startServer } from "../src/server.js";
 import { createSqliteService } from "../src/services/sqlite.js";
+import { callback, readListings, temporaryDatabase, webhookHarness, withTimeout } from "./helpers/integration.js";
 
 const input: CreateListingInput = { cropId: "maize", countyId: "kisumu", quantityKg: 50, sourceChannel: "ussd" };
-
-function temporaryDatabase(t: TestContext) {
-  const directory = mkdtempSync(join(tmpdir(), "sokolink-sqlite-"));
-  const filename = join(directory, "nested", "demo.db");
-  const connections: Database.Database[] = [];
-  t.after(() => {
-    for (const database of connections) if (database.open) database.close();
-    rmSync(directory, { recursive: true, force: true });
-  });
-  return {
-    filename,
-    open() {
-      const database = openDatabase(filename);
-      connections.push(database);
-      return database;
-    },
-  };
-}
 
 async function closeServer(server: Server): Promise<void> {
   await new Promise<void>((resolve, reject) => {
@@ -322,6 +303,65 @@ test("listings survive actual Node process restarts and SIGTERM shutdown", { tim
   const second = await createInNewProcess("whatsapp");
   assert.notEqual(first.id, second.id);
   assert.deepEqual(fixture.open().prepare("SELECT * FROM farmer_listings ORDER BY rowid").all(), [first, second]);
+});
+
+test("REST, USSD and signed WhatsApp records survive reconstruction in an independent Node process", { timeout: 10000 }, async (t) => {
+  const fixture = temporaryDatabase(t);
+  const database = fixture.open();
+  const { application, sendWhatsApp } = webhookHarness(t, createSqliteService(database));
+  const rest = await request(application).post("/api/v1/listings").send(input).expect(201);
+  assert.match((await callback(application, "1*1*25", "restart-ussd")).text, /buyer-demo-001/);
+  await sendWhatsApp("hi", "hi"); await sendWhatsApp("crop", "1"); await sendWhatsApp("county", "1");
+  assert.match(await sendWhatsApp("quantity", "10"), /No matching buyer requests/);
+  const saved = readListings(database);
+  assert.equal(saved.length, 3);
+  assert.deepEqual(saved[0], rest.body.listing);
+  assert.deepEqual(saved.map((listing) => [listing.sourceChannel, listing.quantityKg]), [["ussd", 50], ["ussd", 25], ["whatsapp", 10]]);
+  database.close();
+
+  const child = spawn(process.execPath, ["--import", "tsx", "--input-type=module", "-e", `
+    import { startServer } from "./src/server.ts";
+    import { openDatabase } from "./src/db/database.ts";
+    const server = startServer({ port: 0, host: "127.0.0.1" });
+    server.once("listening", () => {
+      const reader = openDatabase();
+      const listings = reader.prepare("SELECT * FROM farmer_listings ORDER BY rowid").all();
+      reader.close();
+      process.send({ port: server.address().port, listings });
+    });
+    server.once("close", () => process.disconnect());
+  `], {
+    cwd: new URL("..", import.meta.url),
+    env: {
+      ...process.env, DATABASE_PATH: fixture.filename,
+      META_ACCESS_TOKEN: "", META_PHONE_NUMBER_ID: "", META_API_VERSION: "", META_VERIFY_TOKEN: "", META_APP_SECRET: "",
+    },
+    stdio: ["ignore", "ignore", "pipe", "ipc"],
+  });
+  let stderr = "";
+  child.stderr!.on("data", (chunk: Buffer) => { stderr += chunk.toString(); });
+  const exited = once(child, "close");
+  let additional: FarmerListing;
+  try {
+    const [message] = await withTimeout(Promise.race([
+      once(child, "message"),
+      exited.then(() => { throw new Error(`Restart process failed: ${stderr}`); }),
+    ]), "restarted process");
+    assert.deepEqual(message.listings, saved);
+    const response = await request(`http://127.0.0.1:${message.port}`).post("/api/v1/listings")
+      .send({ ...input, quantityKg: 100 }).timeout({ response: 3000, deadline: 5000 }).expect(201);
+    additional = response.body.listing;
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
+    try {
+      const [code, signal] = await withTimeout(exited, "restarted process shutdown");
+      assert.equal(code, 0, stderr); assert.equal(signal, null);
+    } finally {
+      if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+      await exited;
+    }
+  }
+  assert.deepEqual(readListings(fixture.open()), [...saved, additional]);
 });
 
 for (const secondSignal of ["SIGTERM", "SIGINT"] as const) {
