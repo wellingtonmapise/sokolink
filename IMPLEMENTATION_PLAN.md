@@ -10,7 +10,7 @@
 
 > **How to use this file:** Track work and link its reviewed artifact or issue/PR next to each checkbox. Checked design tasks record approval; they do not imply runtime implementation. [API_CONTRACT.md](API_CONTRACT.md) is the source for API shapes and behavior. Keep this plan current when scope, ownership, or deadlines change.
 
-**Verified repository state:** Normal startup connects REST, USSD, and WhatsApp to one SQLite-backed `SharedServices` instance. Listing records survive connection, application, and process restarts; catalog values and synthetic buyer matching still use the existing shared logic. `/health`, channel webhooks, and the three required REST routes (`catalog`, `listings`, `buyer-requests`) exist. The suite passes 116 tests on Node 24.22.3, including isolated SQLite schema/storage, shared-interface integration, process restart, shutdown, and database-error checks. Market prices, live provider connectivity, participant evidence, and persistent session/deduplication state remain unimplemented or unverified. The approved API contract is unchanged.
+**Verified repository state:** Normal startup connects REST, USSD, and WhatsApp to one SQLite-backed `SharedServices` instance. The suite passes 133 tests on Node 24.22.3, including complete file-backed 50/25/10 kg journeys, per-step database assertions, concurrent duplicate deliveries, write/search failure recovery, independent users, resets/expiry, and fresh conversation state after reconstruction. Records created through all three interfaces survive an independent Node process restart; existing request-draining/shutdown tests still pass. Catalog and synthetic matching behavior, runtime source, and the approved API contract are unchanged by this testing work. Market prices, live provider connectivity, participant evidence, and persistent session/deduplication state remain unimplemented or unverified.
 
 ---
 
@@ -18,7 +18,7 @@
 
 **Goal:** Prototype **one realistic farmer-to-buyer search task** for Kenyan smallholder farmers, accessible through (1) basic-phone **USSD** and (2) **WhatsApp**. Both channels will use **one shared backend and the same explicitly synthetic demo data**. The approved scenario is dry maize in Kisumu County, with English prompts and whole kilograms. The project also investigates access, usability, trust, and what low-bandwidth technology can and cannot solve.
 
-**Critical path:** The approved contract, required REST API, channel adapters, SQLite listing persistence, and local integration tests are implemented. Next: review persistence, agree on remaining retention/backup/session lifecycle decisions, verify provider setup, and capture labeled evidence for Milestone 4. Market prices remain optional.
+**Critical path:** The approved contract, required REST API, channel adapters, SQLite listing persistence, and local end-to-end coverage are implemented. Next: review the new test evidence, agree on remaining retention/backup/session lifecycle decisions, verify provider setup, and capture accurately labeled milestone evidence. Market prices remain optional.
 
 **Interviews and live KAMIS access do not block the demo.** Buyer search is the minimum; synthetic market prices are optional. Real market observations require a later contract extension. If research justifies changing the approved flow, record a team decision and design iteration.
 
@@ -156,7 +156,8 @@ sokolink/
     ├── synthetic-demo.test.ts
     ├── ussd.test.ts
     ├── validation.test.ts
-    └── whatsapp.test.ts
+    ├── whatsapp.test.ts
+    └── helpers/integration.ts      # File databases, signed callbacks, queued mock replies
 ```
 
 **Planned additions:** Listing retention/backup and future schema-upgrade policy, optional synthetic price fixtures/lookup, and redacted provider/human evaluation evidence. The deterministic buyer fixture remains in `synthetic-demo.ts`; it is not a persisted or verified buyer record. No buyer/price seed command or session store has been added.
@@ -495,7 +496,7 @@ Local application integration tests verify `buyer-demo-001` and synthetic warnin
 
 - [ ] **C1 — Wellington + Samuel:** Connect USSD and verify callback/simulator behavior. **Partial:** shared service is wired during normal startup and callback tests pass; provider simulator verification remains open. **Dependency:** A5 + B1.
 - [ ] **C2 — Wellington + Fiifi:** Connect WhatsApp and verify webhook/send behavior. **Partial:** shared service, signed local webhooks, and simulated sends pass; live test-number delivery remains open. **Dependency:** A5 + B2.
-- [x] **C3 — Wellington:** Local parity, zero-match, invalid-input, listing/retry, and synthetic-label checks pass on Node 24.22.3. Listing models exclude transport identifiers; existing session retention limitations remain documented. **Dependency:** local C1/C2 wiring; no live-provider or human-evaluation claim.
+- [x] **C3 — Wellington:** Complete REST/USSD/WhatsApp journeys at 50, 25, and 10 kg pass against isolated file databases, including matching parity, invalid/incomplete input, synthetic labels, concurrent duplicates, write/search recovery, reset/expiry, and reconstruction. All three interfaces' records survive an independent process restart — `tests/app-integration.test.ts`, `tests/sqlite.test.ts`, and shared test helpers. **Dependency:** local C1/C2 wiring; no live-provider or human-evaluation claim.
 - [ ] **C4 — Samuel + Amy:** Run permitted moderated tests and clearly separate simulator, proxy, and real-farmer observations. **Dependency:** runnable flow(s) + course guidance where participants are involved.
 
 ### Phase D — Monday, November 16: Milestone 4
@@ -518,6 +519,11 @@ Local application integration tests verify `buyer-demo-001` and synthetic warnin
 - [x] Valid listing creates a structured record with generated ID/timestamp in memory or SQLite — `tests/synthetic-demo.test.ts`, `tests/sqlite.test.ts`, `tests/app-integration.test.ts`.
 - [x] SQLite schema initialization is repeatable; constraints reject invalid rows, listings survive connection/application/process restarts, and database errors use generic HTTP failures — `tests/sqlite.test.ts`.
 - [x] REST, USSD, and WhatsApp share one injected SQLite-backed service; tests inspect the three persisted listing rows and preserve retry/deduplication assertions — `tests/app-integration.test.ts`.
+- [x] Complete 50/25/10 kg journeys use a shared file-backed service and verify canonical labels, IDs/timestamps, matching/zero-match parity, and rows before completion, after invalid input, after creation, and after duplicates — `tests/app-integration.test.ts`.
+- [x] Concurrent USSD callbacks and signed WhatsApp message-ID duplicates create one row and perform one search; a failed search after commit reuses the stored listing ID when retried — `tests/app-integration.test.ts`.
+- [x] Actual SQLite write failures return safe errors and recover without duplicate channel listings; interrupted/reset tasks, independent users, WhatsApp inactivity expiry, and fixed USSD cache expiry are checked against SQLite — `tests/app-integration.test.ts`.
+- [x] Application reconstruction clears conversation/cache state while preserving rows, and a separate Node process reads unchanged records originally created through REST, USSD, and signed WhatsApp callbacks — `tests/app-integration.test.ts`, `tests/sqlite.test.ts`.
+- [x] A shared queued mock sender supports concurrent recipients and bounded reply waits; tests distinguish WhatsApp HTTP acknowledgment from completed processing. Temporary file connections are closed and files removed — `tests/helpers/integration.ts`.
 - [x] `maize + kisumu + 50 kg` produces `buyer-demo-001` through both local channel routes.
 - [x] Unknown crop/county IDs produce `400` validation errors, not empty matches — `tests/api.test.ts` verifies HTTP status and structured field details.
 - [x] Valid catalog IDs with no qualifying buyers produce `200` and an empty `requests` array — `tests/api.test.ts` and REST/channel parity checks in `tests/app-integration.test.ts`.
@@ -607,6 +613,7 @@ Contribution statement (1–2 factual sentences):
 | 2026-11-16 | Wellington | Review follow-ups: ASCII buyer sorting with multi-record regression; corrected USSD cache documentation and expiry regression. USSD runtime behavior is unchanged: cached replies do not refresh retention. Node 24.22.3: `npm test` (68 passed), typecheck, build, and diff whitespace checks pass | Previously documented session/delivery and live-provider limitations remain; no contract or architecture change | Review the two focused fixes |
 | 2026-11-16 | Wellington | Required REST catalog/listing/buyer-request routes reuse the shared service and validators; HTTP errors and REST/channel parity are tested. Node 24.22.3: `npm test` (88 passed), `npm run typecheck`, `npm run build`, and `git diff --check` pass; no dependencies or contract changes | In-memory data only; persistence, optional prices, live providers, and human evaluation remain open | Review `feat/api-routes`; coordinate provider verification and remaining lifecycle decisions |
 | 2026-11-17 | Wellington | SQLite listing persistence using `better-sqlite3`, automatic schema/configuration, prepared writes through existing shared logic, and startup/shutdown lifecycle. Node 24.22.3: `npm test` (114 passed), `npm run typecheck`, `npm run build`, and `git diff --check` pass, including separate-process restart and SIGTERM checks | Sessions/deduplication remain in memory; buyers remain synthetic code fixtures; prices, backup/retention/schema-upgrade policy, and live-provider verification remain open | Review `feat/sqlite-persistence`; coordinate remaining lifecycle choices and accurately labeled M4 evidence |
+| 2026-11-17 | Wellington | File-backed end-to-end coverage and shared queued WhatsApp test harness: 17 new cases, 133 total passing on Node 24.22.3. Full journeys, concurrency/retry recovery, per-step SQL assertions, reset/expiry, reconstruction, and cross-channel records surviving a new process are verified. Typecheck, build, and whitespace checks pass; no runtime/contract/dependency changes or runtime defects discovered | Live provider delivery, participant evaluation, durable sessions/deduplication, backups, migrations, and optional prices remain outside this test milestone | Review `feat/end-to-end-testing`; then coordinate provider verification and clearly labeled milestone evidence |
 
 Historical entries retain the status and test environment recorded at the time. The latest integration entry records Node 24 checks; earlier Node 25 results are historical, not the current verification baseline.
 
@@ -630,4 +637,4 @@ Only tick a task if its **deliverable exists**, another teammate can **reproduce
 5. WhatsApp Business policy (service window/templates): <https://whatsappbusiness.com/policy/>
 6. KAMIS public market portal for feasibility assessment: <https://kamis.kilimo.go.ke/>
 
-**Next action:** Review SQLite persistence, agree on listing retention/backup and remaining session lifecycle choices, and continue provider setup and accurate Milestone 4 evidence collection. Optional prices remain separate; do not describe local synthetic tests as live integrations or participant results.
+**Next action:** Review the end-to-end test changes, agree on listing retention/backup and remaining session lifecycle choices, and continue provider setup and accurate milestone evidence collection. Optional prices remain separate; do not describe synthetic tests or mocked WhatsApp sends as live integrations or participant results.

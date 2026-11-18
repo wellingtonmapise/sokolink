@@ -5,9 +5,13 @@ The approved [API contract](../API_CONTRACT.md) is the source of truth for model
 ```text
 Farmer → USSD crop → county → quantity ┐
 Farmer → WhatsApp crop → county → quantity ├→ shared catalog, listing, matching → labeled synthetic results
-Diagnostics → planned JSON API             ┘
+Diagnostics → REST catalog/listing/search  ┘
 ```
 
-The shared backend and storage are not yet connected in this checkout. The USSD and WhatsApp adapters accept injected service implementations for fixture-based testing. A separate branch contains proposed domain models; its existence does not mean those models are merged here. The provider sandbox, real participant testing, and live market prices remain unverified. Retention and persistence require team agreement; the in-process channel state is not durable.
+The backend, approved domain models, REST routes, and both channel adapters are connected. Normal startup injects one SQLite-backed `SharedServices` instance into REST, USSD, and WhatsApp. Only farmer listings persist; the canonical catalog and clearly labeled synthetic buyer requests remain code fixtures. Session and deduplication maps remain in process memory and do not survive restart. No market-price functionality is implemented.
 
-Next integration: agree on merged shared service types and storage with the team, wire both adapters to the same implementations, verify parity, then configure a reachable HTTPS callback in Africa's Talking and record the sandbox results. Do not report a sandbox exercise or a proxy participant as farmer evidence.
+Verified on Node 24.22.3: 133 automated tests pass. The integration suites cover complete 50/25/10 kg journeys, SQLite row assertions, invalid/incomplete inputs, synthetic matching and zero results, duplicate/concurrent deliveries, database/search failure recovery, independent users, reset/start, expiry, and fresh conversation state after reconstruction. Records created through REST, USSD, and signed WhatsApp callbacks survive an independent Node process restart. Shutdown tests verify request draining, repeated signals, and cleanup. WhatsApp replies use a queued mock sender; HTTP acknowledgment alone is not counted as journey completion.
+
+Run `npm test`, or focus on `node --import tsx --test tests/app-integration.test.ts tests/sqlite.test.ts`. Fixtures use temporary files or in-memory SQLite and close/remove their own resources. No developer database or live provider credentials are required. See [README.md](../README.md) for setup and [IMPLEMENTATION_PLAN.md](../IMPLEMENTATION_PLAN.md) for verified work and remaining tasks.
+
+Next: review the end-to-end coverage, configure and verify provider sandbox/test-number access, and collect accurately labeled evidence. Live delivery, participant testing, persistent sessions/deduplication, backup/retention policy, schema migrations, and optional prices remain outstanding. Do not report mocked callbacks as live provider integration, synthetic requests as real demand, or proxy testing as farmer evidence.
